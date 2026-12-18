@@ -42,6 +42,7 @@ class Switcher(QWidget):
     notify = Signal(str)   # короткое сообщение пользователю (через трей)
     save_config = Signal()  # меню изменило настройки (например, сортировку) — сохранить файл
     settings_requested = Signal()
+    passthrough_changed = Signal(bool)  # Ctrl+F12: меню пропускает ввод в окно под ним
 
     def __init__(self, config: Config, theme: Theme):
         super().__init__(None)
@@ -64,6 +65,11 @@ class Switcher(QWidget):
         self._session = 0  # номер открытия меню (защита от запоздалых событий)
         self._icons: dict[int, QPixmap] = {}
         self._dpr = 1.0
+        self.passthrough = False        # режим Ctrl+F12
+        self._translucent = False       # режим F11 (не запоминается)
+        self._backdrop = "none"         # фон меню из настроек
+        self._backdrop_on = False       # фон включён на окне (размытие / Acrylic / Mica)
+        self._backdrop_pending = False  # смена фона ждёт скрытия меню
 
         self.setWindowTitle("AydaAltTab")
         self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
@@ -132,6 +138,46 @@ class Switcher(QWidget):
         self.preview.skip_fullscreen = bool(bh["preview_skip_fullscreen"])
         self.preview.restore_minimized = bool(bh["preview_restore_minimized"])
         self.apply_theme(theme or self.theme)
+        self._set_backdrop_mode(str(ap.get("backdrop", "none")))
+
+    # --- фон: размытие / Acrylic / Mica ----------------------------------------
+    def _set_backdrop_mode(self, mode: str) -> None:
+        if mode not in ("none", "blur", "acrylic", "mica"):
+            mode = "none"
+        if mode == self._backdrop and not self._backdrop_pending:
+            return
+        self._backdrop = mode
+        if self.isVisible():
+            self._backdrop_pending = True  # применится после закрытия меню
+            return
+        self._backdrop_pending = False
+        want = mode != "none" and winapi.IS_WINDOWS
+        if want != self.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, want)
+            # Прозрачный фон задаётся при создании окна — пересоздаём его
+            if self.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
+                self.destroy()
+                self.create()
+        self._backdrop_on = False
+
+    def _apply_backdrop(self) -> None:
+        """После показа окна: включить выбранный фон (Windows)."""
+        if not winapi.IS_WINDOWS or self._backdrop == "none":
+            self._backdrop_on = False
+            return
+        tint = QColor(self.theme.bg)
+        tint.setAlpha(int(255 * self._backdrop_density()))
+        try:
+            actual = winapi.set_backdrop(int(self.winId()), self._backdrop, tint.rgba(), self.theme.dark)
+        except Exception:
+            log.exception("Фон меню %s", self._backdrop)
+            actual = "none"
+        self._backdrop_on = actual != "none"
+        log.debug("Фон меню: %s (запрошен %s)", actual, self._backdrop)
+        self.update()
+
+    def _backdrop_density(self) -> float:
+        return max(0, min(100, int(self.config.get("appearance.backdrop_opacity")))) / 100
 
     # --- оформление --------------------------------------------------------
     def apply_theme(self, theme: Theme) -> None:
@@ -161,7 +207,16 @@ class Switcher(QWidget):
 
     def paintEvent(self, _e):  # noqa: N802
         p = QPainter(self)
-        p.fillRect(self.rect(), self.theme.bg)
+        bg = QColor(self.theme.bg)
+        if self.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+            if self._backdrop_on and self._backdrop == "mica":
+                bg = QColor(0, 0, 0, 0)  # Mica рисует сама система
+            elif self._backdrop_on:
+                # Цвет подложки уже задан системному размытию — сверху лишь лёгкий слой
+                bg.setAlpha(int(255 * self._backdrop_density() / 3))
+        p.fillRect(self.rect(), bg)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         pen = QPen(self.theme.border)
         pen.setWidth(1)
         p.setPen(pen)
@@ -217,6 +272,9 @@ class Switcher(QWidget):
     # --- открытие / закрытие -----------------------------------------------
     def toggle_or_step(self, back: bool = False) -> None:
         """Горячая клавиша: открыть меню, а если уже открыто — следующая/предыдущая строка."""
+        if self.passthrough:
+            self.leave_passthrough()
+            return
         if self.isVisible():
             self.grid.move("prev" if back else "next")
             return
@@ -236,6 +294,8 @@ class Switcher(QWidget):
         # При каждом открытии фильтр сброшен, сортировка сохраняется
         self.filter_mode = None
         self.marked.clear()
+        self._translucent = False
+        self.setWindowOpacity(1.0)
         self.reload(select_hwnd=self.prev_foreground)
         if back and self.grid.items:
             self.grid.move("prev")
@@ -249,6 +309,7 @@ class Switcher(QWidget):
         if winapi.IS_WINDOWS:
             hwnd = int(self.winId())
             winapi.set_round_corners(hwnd)
+            self._apply_backdrop()
             QTimer.singleShot(0, lambda: winapi.foreground_window() == hwnd
                               or winapi.force_foreground(hwnd, restore=False))
 
@@ -299,8 +360,12 @@ class Switcher(QWidget):
         # Страховка: при любом скрытии меню окна возвращаются на место
         self.preview.end_cancel()
         self.info.hide()
+        if self.passthrough:
+            self._passthrough_off()
         self._save_order()
         super().hideEvent(event)
+        if self._backdrop_pending:
+            QTimer.singleShot(0, lambda: self._set_backdrop_mode(self._backdrop))
 
     def _save_order(self) -> None:
         data = self.tracker.to_json()
@@ -361,14 +426,15 @@ class Switcher(QWidget):
         return items + [self._pseudo_item(e, n) for n, e in enumerate(rest)]
 
     def _empty_text(self, base: list[WindowInfo], query: str) -> str:
+        hk = self.config.get("hotkeys")
         if base and query.strip():
-            return t("empty.no_match")
+            return t("empty.no_match", query=query.strip())
         if self.filter_mode == FILTER_FAVORITES:
-            return t("empty.no_favorites")
+            return t("empty.no_favorites", key=hk.get("favorite", ""))
         if self.filter_mode == FILTER_EXCLUDED:
-            return t("empty.no_excluded")
+            return t("empty.no_excluded", key=hk.get("exclude", ""))
         if self.all_items:
-            return t("empty.all_excluded")
+            return t("empty.all_excluded", key=hk.get("filter_excluded", ""))
         return t("empty.no_windows")
 
     def _apply_filter(self, select_hwnd: int = 0, keep_index: int | None = None) -> None:
@@ -419,7 +485,27 @@ class Switcher(QWidget):
         mode = self.config.get("behavior.screen")
         if mode == "primary":
             return QGuiApplication.primaryScreen()
+        if mode == "active" and self.prev_foreground:
+            scr = self._screen_of_window(self.prev_foreground)
+            if scr is not None:
+                return scr
         return QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+
+    @staticmethod
+    def _screen_of_window(hwnd: int):
+        """Экран, на котором центр окна (координаты Windows — в физических пикселях)."""
+        try:
+            left, top, right, bottom = winapi.window_rect(hwnd)
+        except Exception:
+            return None
+        cx, cy = (left + right) // 2, (top + bottom) // 2
+        for scr in QGuiApplication.screens():
+            g = scr.geometry()
+            # В Qt 6 у экрана начало — в физических пикселях, размер — в логических
+            dpr = scr.devicePixelRatio()
+            if g.x() <= cx < g.x() + g.width() * dpr and g.y() <= cy < g.y() + g.height() * dpr:
+                return scr
+        return None
 
     def update_geometry(self, screen, recenter: bool) -> None:
         ap = self.config.get("appearance")
@@ -547,6 +633,8 @@ class Switcher(QWidget):
             "help": self.show_help,
             "info": self.toggle_info,
             "screenshots": self.open_screenshots,
+            "transparency": self.toggle_transparency,
+            "passthrough": self.enter_passthrough,
             "settings": self.open_settings,
         }.get(action)
         if handler:
@@ -925,6 +1013,71 @@ class Switcher(QWidget):
         self.dismiss(restore_focus=False)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
+    # --- M8: полупрозрачность (F11) и работа под меню (Ctrl+F12) -------------------
+    def _opacity(self) -> float:
+        return max(10, min(95, int(self.config.get("appearance.transparency_percent")))) / 100
+
+    def toggle_transparency(self) -> None:
+        """F11: полупрозрачное меню (уровень — в настройках, состояние не запоминается)."""
+        self._translucent = not self._translucent
+        self.setWindowOpacity(self._opacity() if self._translucent else 1.0)
+        self._update_status()
+
+    def enter_passthrough(self) -> None:
+        """Ctrl+F12: меню полупрозрачное и пропускает мышь, клавиатура идёт в окно текущей строки."""
+        it = self._current_running()
+        if it is None or not winapi.is_window(it.hwnd):
+            self.notify.emit(t("error.passthrough_no_window"))
+            return
+        self.info.hide()
+        self.passthrough = True
+        self.setWindowOpacity(self._opacity())
+        hwnd = int(self.winId())
+        if winapi.IS_WINDOWS:
+            winapi.set_click_through(hwnd, True)
+        else:
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        # Окно строки становится по-настоящему активным, меню остаётся поверх
+        self.preview.end_commit(it.hwnd)
+        winapi.force_foreground(it.hwnd, restore=True)
+        winapi.set_topmost(hwnd, True)
+        self._update_status()
+        self.passthrough_changed.emit(True)
+        self.notify.emit(t("msg.passthrough_on", title=it.title or it.exe_name,
+                           key=self.config.get("hotkeys.passthrough") or self.config.get("hotkeys.show")))
+
+    def _passthrough_off(self) -> None:
+        self.passthrough = False
+        if winapi.IS_WINDOWS and self.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
+            winapi.set_click_through(int(self.winId()), False)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
+        self._translucent = False
+        self.setWindowOpacity(1.0)
+        self.passthrough_changed.emit(False)
+
+    def leave_passthrough(self) -> None:
+        """Возврат в меню (Ctrl+F12 или Win+End): меню непрозрачное, курсор на той же строке."""
+        if not self.passthrough:
+            return
+        self._passthrough_off()
+        if not self.isVisible():
+            return
+        target = winapi.foreground_window()
+        # После работы в окне Esc оставляет активным именно его
+        if target and target != int(self.winId()):
+            self.prev_foreground = target
+        self._session += 1
+        self.preview.begin(skip_hwnds={target})
+        cur = self.grid.current_item()
+        self.reload(select_hwnd=cur.hwnd if cur else 0)
+        self.update_geometry(self.screen(), recenter=False)
+        self.raise_()
+        self.activateWindow()
+        self.search.setFocus()
+        if winapi.IS_WINDOWS:
+            hwnd = int(self.winId())
+            QTimer.singleShot(0, lambda: winapi.force_foreground(hwnd, restore=False))
+
     def _update_status(self) -> None:
         parts = [t(f"sort.{self.config.get('behavior.sort_mode')}")]
         if self.filter_mode:
@@ -934,6 +1087,10 @@ class Switcher(QWidget):
         self.status.setText("  ·  ".join(parts))
         self.status.adjustSize()
         self.hints.active = {f"filter_{self.filter_mode}"} if self.filter_mode else set()
+        if self._translucent:
+            self.hints.active.add("transparency")
+        if self.passthrough:
+            self.hints.active.add("passthrough")
         self.hints.update()
         self._place_status()
 
@@ -954,7 +1111,7 @@ class Switcher(QWidget):
 
     # --- фокус -------------------------------------------------------------
     def changeEvent(self, event):  # noqa: N802
-        if event.type() == QEvent.Type.ActivationChange and self.isVisible():
+        if event.type() == QEvent.Type.ActivationChange and self.isVisible() and not self.passthrough:
             if not self.isActiveWindow() and not self._switching and not self._modal \
                     and self.config.get("behavior.close_on_focus_loss"):
                 session = self._session
@@ -963,5 +1120,5 @@ class Switcher(QWidget):
 
     def _dismiss_if_inactive(self, session: int) -> None:
         if session == self._session and self.isVisible() and not self.isActiveWindow() \
-                and not self._modal:
+                and not self._modal and not self.passthrough:
             self.dismiss(restore_focus=False)

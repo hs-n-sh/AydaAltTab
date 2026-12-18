@@ -51,7 +51,14 @@ DEFAULTS: dict[str, Any] = {
     "appearance": {
         # system | light | dark
         "theme": "system",
+        # Имя файла темы в папке Themes (без .qss); пусто — встроенная тема
         "custom_theme": "",
+        # Акцентный цвет "#RRGGBB"; пусто — как в Windows
+        "accent": "",
+        # Фон меню: none | blur | acrylic | mica (mica — Windows 11)
+        "backdrop": "none",
+        # Плотность подложки при размытии / Acrylic / Mica, %
+        "backdrop_opacity": 75,
         "font_family": "Segoe UI",
         "font_size": 10,
         "icon_size": 24,

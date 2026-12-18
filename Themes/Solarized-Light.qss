@@ -1,0 +1,21 @@
+/* AydaAltTab — тема «Solarized Light» (светлая, тёплые цвета).
+
+   @dark: false;
+   @bg: #fdf6e3;
+   @border: #d6cfb8;
+   @text: #3b4a50;
+   @text_dim: #839496;
+   @accent: #268bd2;
+   @selection: #40268bd2;
+   @hover: #10000000;
+   @search_bg: #fffbef;
+   @search_border: #d6cfb8;
+   @badge: #93a1a1;
+   @star_fav: #b58900;
+   @star_excl: #073642;
+   @danger: #dc322f;
+*/
+
+QToolTip { background: #fffbef; color: #3b4a50; border: 1px solid #d6cfb8; }
+QMenu { background: #fdf6e3; color: #3b4a50; border: 1px solid #d6cfb8; }
+QMenu::item:selected { background: #eee8d5; }

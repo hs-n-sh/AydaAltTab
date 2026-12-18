@@ -16,7 +16,7 @@ import sys
 import json
 
 from PySide6.QtCore import QFileSystemWatcher, Qt, QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication
 
 from . import APP_NAME, __version__, autostart, i18n, keys, paths
@@ -37,8 +37,9 @@ class AppController:
         self.app = app
         self.config = config
         self.instance = instance
-        self.theme = build_theme(config.get("appearance.theme"))
+        self.theme = self._build_theme()
         app.setPalette(build_palette(self.theme))
+        app.setStyleSheet(self.theme.qss)
         self.switcher = Switcher(config, self.theme)
         self.settings_dialog = None
         from . import winapi
@@ -50,6 +51,7 @@ class AppController:
         self.tray.exit_requested.connect(self.quit)
         self.switcher.notify.connect(self.notify)
         self.switcher.save_config.connect(self.save_config)
+        self.switcher.passthrough_changed.connect(self._passthrough_changed)
         if config.get("system.tray_icon"):
             self.tray.show()
         self.hotkeys = HotkeyManager()
@@ -71,6 +73,10 @@ class AppController:
         self._reload_timer.setSingleShot(True)
         self._reload_timer.setInterval(300)
         self._reload_timer.timeout.connect(self.reload_config)
+
+    def _build_theme(self):
+        ap = self.config.get("appearance")
+        return build_theme(ap["theme"], ap.get("accent", ""), ap.get("custom_theme", ""), paths.THEMES_DIR)
 
     def _watch_config(self) -> None:
         path = str(self.config.path)
@@ -104,8 +110,9 @@ class AppController:
     def apply_settings(self) -> None:
         """Применить текущие настройки ко всему приложению (без перезапуска)."""
         i18n.set_language(self.config.get("language"))
-        self.theme = build_theme(self.config.get("appearance.theme"))
+        self.theme = self._build_theme()
         self.app.setPalette(build_palette(self.theme))
+        self.app.setStyleSheet(self.theme.qss)
         self.switcher.apply_config(self.theme)
         if self.config.get("system.tray_icon"):
             self.tray.show()
@@ -175,8 +182,19 @@ class AppController:
         if busy:
             self.notify(t("error.hotkey_busy", key=", ".join(busy)))
 
+    def _passthrough_changed(self, on: bool) -> None:
+        """Ctrl+F12: пока меню пропускает ввод в окно под ним, вернуться можно глобальной клавишей."""
+        key = self.config.get("hotkeys.passthrough")
+        if on:
+            if key and not self.hotkeys.register("passthrough", key):
+                self.notify(t("error.hotkey_busy", key=key))
+        else:
+            self.hotkeys.unregister("passthrough")
+
     def on_hotkey(self, name: str) -> None:
-        if name == "show":
+        if name == "passthrough" or (name in ("show", "show_back") and self.switcher.passthrough):
+            self.switcher.leave_passthrough()
+        elif name == "show":
             self.switcher.toggle_or_step(back=False)
         elif name == "show_back":
             self.switcher.toggle_or_step(back=True)
@@ -229,6 +247,8 @@ def run(argv: list[str] | None = None) -> int:
     log.info("%s %s, Python %s, папка %s", APP_NAME, __version__, sys.version.split()[0], paths.BASE_DIR)
     i18n.set_language(config.get("language"))
 
+    # Масштаб 125 % / 150 %: без округления, чтобы текст и значки были чёткими
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(argv)
     app.setStyle("Fusion")  # одинаковый вид окон и меню в светлой и тёмной теме
     app.setApplicationName(APP_NAME)

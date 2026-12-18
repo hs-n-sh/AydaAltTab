@@ -286,3 +286,36 @@ DwmGetWindowAttribute = _f(dwmapi, "DwmGetWindowAttribute", ctypes.c_long, wt.HW
                            wt.LPVOID, wt.DWORD)
 DwmSetWindowAttribute = _f(dwmapi, "DwmSetWindowAttribute", ctypes.c_long, wt.HWND, wt.DWORD,
                            wt.LPVOID, wt.DWORD)
+
+
+# --- фон окна: размытие, Acrylic, Mica (этап M8) -------------------------------
+class ACCENT_POLICY(ctypes.Structure):
+    _fields_ = [("AccentState", ctypes.c_int), ("AccentFlags", ctypes.c_int),
+                ("GradientColor", wt.DWORD), ("AnimationId", ctypes.c_int)]
+
+
+class WINDOWCOMPOSITIONATTRIBDATA(ctypes.Structure):
+    _fields_ = [("Attribute", ctypes.c_int), ("Data", ctypes.c_void_p), ("SizeOfData", ctypes.c_size_t)]
+
+
+class MARGINS(ctypes.Structure):
+    _fields_ = [("cxLeftWidth", ctypes.c_int), ("cxRightWidth", ctypes.c_int),
+                ("cyTopHeight", ctypes.c_int), ("cyBottomHeight", ctypes.c_int)]
+
+
+WCA_ACCENT_POLICY = 19
+ACCENT_DISABLED = 0
+ACCENT_ENABLE_BLURBEHIND = 3
+ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
+DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+DWMWA_SYSTEMBACKDROP_TYPE = 38
+DWMSBT_AUTO, DWMSBT_NONE, DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW = 0, 1, 2, 3
+
+try:
+    # Недокументированная функция (Windows 10 1803+); на старых системах её может не быть
+    SetWindowCompositionAttribute = _f(user32, "SetWindowCompositionAttribute", wt.BOOL, wt.HWND,
+                                       ctypes.POINTER(WINDOWCOMPOSITIONATTRIBDATA))
+except AttributeError:
+    SetWindowCompositionAttribute = None
+DwmExtendFrameIntoClientArea = _f(dwmapi, "DwmExtendFrameIntoClientArea", ctypes.c_long, wt.HWND,
+                                  ctypes.POINTER(MARGINS))
