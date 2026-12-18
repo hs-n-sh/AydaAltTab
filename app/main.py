@@ -11,11 +11,13 @@ from __future__ import annotations
 import logging
 import sys
 
-from PySide6.QtCore import QTimer
+import json
+
+from PySide6.QtCore import QFileSystemWatcher, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from . import APP_NAME, __version__, i18n, paths
+from . import APP_NAME, __version__, i18n, keys, paths
 from .config import Config
 from .hotkeys import HotkeyManager
 from .i18n import t
@@ -46,11 +48,65 @@ class AppController:
         self.hotkeys.triggered.connect(self.on_hotkey)
         self.register_hotkeys()
         instance.command.connect(self.on_command)
+        self._check_hotkeys()
+        # Слежение за setting.json: правки применяются без перезапуска
+        self._config_snapshot = json.dumps(config.data, sort_keys=True)
+        self._watcher = QFileSystemWatcher(self.app)
+        self._watch_config()
+        self._watcher.fileChanged.connect(lambda _p: self._reload_timer.start())
+        self._watcher.directoryChanged.connect(lambda _p: self._reload_timer.start())
+        self._reload_timer = QTimer(self.app)
+        self._reload_timer.setSingleShot(True)
+        self._reload_timer.setInterval(300)
+        self._reload_timer.timeout.connect(self.reload_config)
+
+    def _watch_config(self) -> None:
+        path = str(self.config.path)
+        folder = str(self.config.path.parent)
+        if folder not in self._watcher.directories():
+            self._watcher.addPath(folder)
+        if self.config.path.exists() and path not in self._watcher.files():
+            # Атомарная запись заменяет файл — после каждой правки добавляем заново
+            self._watcher.addPath(path)
+
+    def reload_config(self) -> None:
+        self._watch_config()
+        if not self.config.path.exists():
+            return
+        try:
+            json.loads(self.config.path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as e:
+            log.error("setting.json содержит ошибку, изменения не применены: %s", e)
+            self.notify(t("error.settings_invalid"))
+            return
+        self.config.load()
+        snap = json.dumps(self.config.data, sort_keys=True)
+        if snap == self._config_snapshot:
+            return
+        self._config_snapshot = snap
+        log.info("setting.json изменён — применяю настройки")
+        i18n.set_language(self.config.get("language"))
+        self.theme = build_theme(self.config.get("appearance.theme"))
+        self.switcher.apply_config(self.theme)
+        if self.config.get("system.tray_icon"):
+            self.tray.show()
+        else:
+            self.tray.hide()
+        self.register_hotkeys()
+        self._check_hotkeys()
+        self.notify(t("msg.settings_applied"))
+
+    def _check_hotkeys(self) -> None:
+        problems = keys.check_hotkeys(self.config.get("hotkeys"))
+        for p in problems:
+            log.warning("Конфликт клавиш: %s", p)
+        if problems:
+            self.notify(t("error.hotkey_conflict", details="; ".join(problems[:3])))
 
     def register_hotkeys(self) -> None:
         self.hotkeys.unregister_all()
         busy = []
-        for name in ("show", "show_back"):
+        for name in keys.GLOBAL_ACTIONS:
             key = self.config.get(f"hotkeys.{name}")
             if key and not self.hotkeys.register(name, key):
                 busy.append(key)
