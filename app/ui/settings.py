@@ -50,9 +50,12 @@ class SettingsDialog(QDialog):
     changed = Signal()          # настройка изменена — применить
     lists_changed = Signal()    # изменены избранное / исключённые
     exit_requested = Signal()
+    profile_restore = Signal(str)
 
-    def __init__(self, config: Config, favorites: AppList, excluded: AppList, parent=None):
+    def __init__(self, config: Config, favorites: AppList, excluded: AppList, workspaces=None, parent=None):
         super().__init__(parent)
+        self.workspaces = workspaces
+        self._ws_snapshot = read_json(paths.WORKSPACES_FILE, None)
         self.config = config
         self.favorites = favorites
         self.excluded = excluded
@@ -71,6 +74,8 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(self._tab_view(), t("settings.tab.view"))
         self.tabs.addTab(self._tab_preview(), t("settings.tab.preview"))
         self.tabs.addTab(self._tab_lists(), t("settings.tab.lists"))
+        if workspaces is not None:
+            self.tabs.addTab(self._tab_profiles(), t("settings.tab.profiles"))
         self.tabs.addTab(self._tab_service(), t("settings.tab.service"))
 
         bottom = QHBoxLayout()
@@ -152,6 +157,10 @@ class SettingsDialog(QDialog):
         f.addRow(t("settings.sort_mode"), self._combo("behavior.sort_mode", [
             ("taskbar", t("sort.taskbar")), ("start_asc", t("sort.start_asc")),
             ("start_desc", t("sort.start_desc"))]))
+        f.addRow(t("settings.numbering"), self._combo("behavior.row_numbering", [
+            ("off", t("settings.numbering_off")), ("1-0", t("settings.numbering_10")),
+            ("01-99", t("settings.numbering_99"))]))
+        f.addRow(self._note(t("settings.numbering_note")))
         f.addRow(self._check("behavior.close_on_focus_loss", t("settings.close_on_focus_loss")))
         f.addRow(self._check("behavior.show_minimized", t("settings.show_minimized")))
         f.addRow(self._check("behavior.show_untitled", t("settings.show_untitled")))
@@ -426,6 +435,64 @@ class SettingsDialog(QDialog):
                 rules.append({"type": kind, "pattern": pattern})
         self._set("exclusion_rules", rules)
 
+    # --- профили ------------------------------------------------------------
+    def _tab_profiles(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.addWidget(self._note(t("settings.profiles_note")))
+        self.profiles_list = QListWidget()
+        self.profiles_list.itemDoubleClicked.connect(lambda _i: self._profile_restore())
+        lay.addWidget(self.profiles_list, 1)
+        row = QHBoxLayout()
+        for text, fn in ((t("settings.profile_restore"), self._profile_restore),
+                         (t("settings.profile_rename"), self._profile_rename),
+                         (t("settings.profile_delete"), self._profile_delete)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self._fill_profiles()
+        self.workspaces.changed.connect(self._fill_profiles)
+        return w
+
+    def _fill_profiles(self) -> None:
+        cur = self.profiles_list.currentItem()
+        cur_name = cur.data(Qt.ItemDataRole.UserRole) if cur else None
+        self.profiles_list.clear()
+        for ws in self.workspaces.store.items:
+            when = datetime.datetime.fromtimestamp(ws.created).strftime("%Y-%m-%d %H:%M") if ws.created else ""
+            item = QListWidgetItem(t("settings.profile_line", name=ws.name, n=len(ws.windows), when=when))
+            item.setData(Qt.ItemDataRole.UserRole, ws.name)
+            self.profiles_list.addItem(item)
+            if ws.name == cur_name:
+                self.profiles_list.setCurrentItem(item)
+
+    def _selected_profile(self) -> str:
+        item = self.profiles_list.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item else ""
+
+    def _profile_restore(self) -> None:
+        name = self._selected_profile()
+        if name:
+            self.profile_restore.emit(name)
+
+    def _profile_rename(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+        old = self._selected_profile()
+        if not old:
+            return
+        new, ok = QInputDialog.getText(self, APP_NAME, t("settings.profile_new_name"), text=old)
+        new = new.strip()
+        if ok and new and new != old and not self.workspaces.rename(old, new):
+            QMessageBox.warning(self, APP_NAME, t("settings.profile_exists", name=new))
+
+    def _profile_delete(self) -> None:
+        name = self._selected_profile()
+        if name and QMessageBox.question(self, APP_NAME, t("settings.profile_delete_confirm", name=name)) \
+                == QMessageBox.StandardButton.Yes:
+            self.workspaces.remove(name)
+
     # --- сервис -------------------------------------------------------------
     def _tab_service(self) -> QWidget:
         w = QWidget()
@@ -495,6 +562,8 @@ class SettingsDialog(QDialog):
                 write_json_atomic(file, bundle[key])
         self.favorites.load()
         self.excluded.load()
+        if self.workspaces is not None:
+            self.workspaces.reload()
         log.info("Импортированы настройки из %s", path)
         self.changed.emit()
         self.lists_changed.emit()
@@ -518,6 +587,12 @@ class SettingsDialog(QDialog):
         for store, snap in ((self.favorites, self._fav_snapshot), (self.excluded, self._exc_snapshot)):
             store._items = {e.id.lower(): e for e in copy.deepcopy(snap)}
             store.save()
+        if self.workspaces is not None:
+            if self._ws_snapshot is not None:
+                write_json_atomic(paths.WORKSPACES_FILE, self._ws_snapshot)
+            elif paths.WORKSPACES_FILE.exists():
+                write_json_atomic(paths.WORKSPACES_FILE, {"schema": 1, "items": []})
+            self.workspaces.reload()
         self.changed.emit()
         self.lists_changed.emit()
         self.reject()

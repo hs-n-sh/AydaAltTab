@@ -276,3 +276,26 @@ def windows_build() -> int:
 def set_backdrop(hwnd: int, kind: str, tint_argb: int, dark: bool) -> str:
     calls.append(("backdrop", hwnd, kind))
     return "none"
+
+
+# --- M9 ---------------------------------------------------------------------
+def get_layout(hwnd: int) -> dict | None:
+    w = next((x for x in _windows if x.hwnd == hwnd), None)
+    if w is None:
+        return None
+    return {"rect": [100 + hwnd % 7 * 20, 80, 900, 700], "state": "min" if w.minimized else "normal",
+            "restore_max": False}
+
+
+def set_layout(hwnd: int, layout: dict) -> bool:
+    calls.append(("layout", hwnd, layout.get("state")))
+    return True
+
+
+def add_window(title: str, exe_path: str) -> int:
+    """Для проверок: «запустилось» новое окно."""
+    from .types import WindowInfo
+    hwnd = max(w.hwnd for w in _windows) + 1
+    _windows.append(WindowInfo(hwnd=hwnd, title=title, class_name="Fake", pid=5000 + hwnd,
+                               exe_path=exe_path, create_time=float(hwnd), minimized=False, zorder=0))
+    return hwnd

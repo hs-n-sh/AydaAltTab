@@ -20,7 +20,7 @@ if IS_WINDOWS:
                           set_round_corners, set_topmost, show_no_activate, was_maximized,
                           zorder_snapshot, process_details, launch,
                           list_processes, processes_by_path, kill_process, is_admin,
-                          relaunch_as_admin, is_elevated, monitors, minimize, toggle_maximize, center_window, move_to_next_monitor, open_folder_of, file_properties, capture_window,
+                          relaunch_as_admin, is_elevated, monitors, minimize, toggle_maximize, center_window, move_to_next_monitor, open_folder_of, file_properties, capture_window, get_layout, set_layout,
                           window_rect, set_click_through, set_backdrop, windows_build)
     from .icons import app_icon, window_icon  # noqa: F401
 else:
@@ -30,7 +30,7 @@ else:
                        set_round_corners, set_topmost, show_no_activate, was_maximized,
                        window_icon, zorder_snapshot, process_details, launch, app_icon,
                        list_processes, processes_by_path, kill_process, is_admin,
-                       relaunch_as_admin, is_elevated, monitors, minimize, toggle_maximize, center_window, move_to_next_monitor, open_folder_of, file_properties, capture_window,
+                       relaunch_as_admin, is_elevated, monitors, minimize, toggle_maximize, center_window, move_to_next_monitor, open_folder_of, file_properties, capture_window, get_layout, set_layout,
                           window_rect, set_click_through, set_backdrop, windows_build)
 
 __all__ = ["WindowInfo", "IS_WINDOWS", "enumerate_windows", "window_icon", "force_foreground",
@@ -39,4 +39,4 @@ __all__ = ["WindowInfo", "IS_WINDOWS", "enumerate_windows", "window_icon", "forc
            "set_topmost", "place_below", "get_placement", "show_no_activate",
            "restore_minimized", "was_maximized", "maximize", "process_details", "launch",
            "app_icon", "list_processes", "processes_by_path", "kill_process", "is_admin",
-           "relaunch_as_admin"] + [n.strip() for n in "is_elevated, monitors, minimize, toggle_maximize, center_window, move_to_next_monitor, open_folder_of, file_properties, capture_window, window_rect, set_click_through, set_backdrop, windows_build".split(",")]
+           "relaunch_as_admin"] + [n.strip() for n in "is_elevated, monitors, minimize, toggle_maximize, center_window, move_to_next_monitor, open_folder_of, file_properties, capture_window, window_rect, set_click_through, set_backdrop, windows_build, get_layout, set_layout".split(",")]

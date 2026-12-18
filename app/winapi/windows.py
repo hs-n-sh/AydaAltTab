@@ -635,3 +635,41 @@ def set_backdrop(hwnd: int, kind: str, tint_argb: int, dark: bool) -> str:
         return "blur"
     _accent(hwnd, w.ACCENT_DISABLED, 0)
     return "none"
+
+
+# --- M9: расположение окна для профилей ---------------------------------------
+def get_layout(hwnd: int) -> dict | None:
+    """Положение окна: обычный прямоугольник (как в GetWindowPlacement) и состояние."""
+    wp = get_placement(hwnd)
+    if wp is None:
+        return None
+    rc = wp.rcNormalPosition
+    if wp.showCmd in (w.SW_SHOWMINIMIZED, w.SW_SHOWMINNOACTIVE, 6):  # 6 — SW_MINIMIZE
+        state = "min"
+    elif wp.showCmd == w.SW_SHOWMAXIMIZED:
+        state = "max"
+    else:
+        state = "normal"
+    return {"rect": [rc.left, rc.top, rc.right, rc.bottom], "state": state,
+            "restore_max": bool(wp.flags & w.WPF_RESTORETOMAXIMIZED)}
+
+
+def set_layout(hwnd: int, layout: dict) -> bool:
+    """Применить положение из профиля (без активации окна, если оно свёрнуто)."""
+    try:
+        left, top, right, bottom = (int(v) for v in layout["rect"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    wp = w.WINDOWPLACEMENT()
+    wp.length = ctypes.sizeof(wp)
+    wp.rcNormalPosition = w.RECT(left, top, right, bottom)
+    state = layout.get("state", "normal")
+    if state == "max":
+        wp.showCmd = w.SW_SHOWMAXIMIZED
+    elif state == "min":
+        wp.showCmd = w.SW_SHOWMINNOACTIVE
+        if layout.get("restore_max"):
+            wp.flags = w.WPF_RESTORETOMAXIMIZED
+    else:
+        wp.showCmd = w.SW_SHOWNOACTIVATE
+    return bool(w.SetWindowPlacement(hwnd, ctypes.byref(wp)))
