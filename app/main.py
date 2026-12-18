@@ -5,6 +5,7 @@
   --show    показать меню в уже работающей копии (или запустить и показать)
   --exit    завершить работающую копию
   --debug   подробный лог
+  --replace занять место работающей копии (перезапуск от администратора)
 """
 from __future__ import annotations
 
@@ -37,7 +38,9 @@ class AppController:
         self.instance = instance
         self.theme = build_theme(config.get("appearance.theme"))
         self.switcher = Switcher(config, self.theme)
-        self.tray = Tray(app.windowIcon())
+        from . import winapi
+        self.tray = Tray(app.windowIcon(), show_admin=winapi.IS_WINDOWS and not winapi.is_admin())
+        self.tray.admin_requested.connect(self.relaunch_as_admin)
         self.tray.show_requested.connect(lambda: self.switcher.open_menu())
         self.tray.settings_requested.connect(lambda: self.notify(t("msg.not_implemented")))
         self.tray.exit_requested.connect(self.quit)
@@ -132,6 +135,26 @@ class AppController:
         else:
             self.switcher.open_menu()
 
+    def relaunch_as_admin(self) -> None:
+        """Перезапуск с правами администратора: нужен, чтобы управлять окнами «от админа»."""
+        from . import winapi
+        if getattr(sys, "frozen", False):
+            exe, params = sys.executable, "--replace"
+        else:
+            exe, params = sys.executable, f'"{paths.BASE_DIR / "AydaAltTab.py"}" --replace'
+        # Освобождаем клавиши и мьютекс заранее, чтобы новая копия могла их занять
+        self.hotkeys.unregister_all()
+        self.instance.release()
+        if winapi.relaunch_as_admin(exe, params, str(paths.BASE_DIR)):
+            log.info("Запущена копия от администратора, завершаюсь")
+            self.quit()
+            return
+        log.info("Перезапуск от администратора отменён")
+        self.instance.is_primary()
+        self.instance.listen()
+        self.register_hotkeys()
+        self.notify(t("error.relaunch_failed"))
+
     def notify(self, text: str) -> None:
         log.info("Сообщение: %s", text)
         self.tray.message(text)
@@ -160,7 +183,10 @@ def run(argv: list[str] | None = None) -> int:
         app.setWindowIcon(QIcon(str(icon_path)))
 
     instance = SingleInstance()
-    if not instance.is_primary():
+    if "--replace" in argv:
+        # Перезапуск: ждём, пока прежняя копия освободит место
+        instance.wait_primary(10)
+    elif not instance.is_primary():
         cmd = "exit" if "--exit" in argv else "show"
         instance.send(cmd)
         return 0

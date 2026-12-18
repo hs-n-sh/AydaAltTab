@@ -75,6 +75,8 @@ KEYEVENTF_KEYUP = 0x0002
 
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 PROCESS_TERMINATE = 0x0001
+TH32CS_SNAPPROCESS = 0x00000002
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 ERROR_ACCESS_DENIED = 5
 ERROR_ALREADY_EXISTS = 183
 
@@ -147,6 +149,13 @@ class WINDOWPLACEMENT(ctypes.Structure):
 
 class MONITORINFO(ctypes.Structure):
     _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", RECT), ("rcWork", RECT), ("dwFlags", wt.DWORD)]
+
+
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [("dwSize", wt.DWORD), ("cntUsage", wt.DWORD), ("th32ProcessID", wt.DWORD),
+                ("th32DefaultHeapID", ULONG_PTR), ("th32ModuleID", wt.DWORD),
+                ("cntThreads", wt.DWORD), ("th32ParentProcessID", wt.DWORD),
+                ("pcPriClassBase", wt.LONG), ("dwFlags", wt.DWORD), ("szExeFile", wt.WCHAR * 260)]
 
 
 class MSG(ctypes.Structure):
@@ -223,6 +232,10 @@ GetProcessTimes = _f(kernel32, "GetProcessTimes", wt.BOOL, HANDLE, ctypes.POINTE
 # Windows 8+: идентификатор приложения Магазина (AUMID) процесса
 GetApplicationUserModelId = _f(kernel32, "GetApplicationUserModelId", ctypes.c_long, HANDLE,
                                ctypes.POINTER(wt.UINT), wt.LPWSTR)
+CreateToolhelp32Snapshot = _f(kernel32, "CreateToolhelp32Snapshot", HANDLE, wt.DWORD, wt.DWORD)
+Process32FirstW = _f(kernel32, "Process32FirstW", wt.BOOL, HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+Process32NextW = _f(kernel32, "Process32NextW", wt.BOOL, HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+TerminateProcess = _f(kernel32, "TerminateProcess", wt.BOOL, HANDLE, wt.UINT)
 CreateMutexW = _f(kernel32, "CreateMutexW", HANDLE, wt.LPVOID, wt.BOOL, wt.LPCWSTR)
 
 # --- gdi32 -------------------------------------------------------------------
@@ -234,6 +247,7 @@ DeleteObject = _f(gdi32, "DeleteObject", wt.BOOL, wt.HANDLE)
 # --- shell32 / dwmapi --------------------------------------------------------
 SHGetFileInfoW = _f(shell32, "SHGetFileInfoW", ULONG_PTR, wt.LPCWSTR, wt.DWORD,
                     ctypes.POINTER(SHFILEINFOW), wt.UINT, wt.UINT)
+IsUserAnAdmin = _f(shell32, "IsUserAnAdmin", wt.BOOL)
 ShellExecuteW = _f(shell32, "ShellExecuteW", wt.HINSTANCE, wt.HWND, wt.LPCWSTR, wt.LPCWSTR,
                    wt.LPCWSTR, wt.LPCWSTR, ctypes.c_int)
 # Командная строка процесса (класс 60, Windows 8.1+)
