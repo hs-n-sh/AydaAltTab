@@ -258,3 +258,21 @@ def _decorate(items):
         w.extra.setdefault("monitor", monitor_index(w.hwnd))
         w.extra.setdefault("monitors", 2)
     return items
+
+
+# --- M8 ---------------------------------------------------------------------
+def window_rect(hwnd: int) -> tuple[int, int, int, int]:
+    return (100, 100, 900, 700)
+
+
+def set_click_through(hwnd: int, on: bool) -> None:
+    calls.append(("click_through", hwnd, on))
+
+
+def windows_build() -> int:
+    return 0
+
+
+def set_backdrop(hwnd: int, kind: str, tint_argb: int, dark: bool) -> str:
+    calls.append(("backdrop", hwnd, kind))
+    return "none"

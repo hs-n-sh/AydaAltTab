@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import sys
 from ctypes import wintypes as wt
 
 from . import _api as w
@@ -578,3 +579,59 @@ def capture_window(hwnd: int):
         w.DeleteObject(bmp)
         w.DeleteDC(mem_dc)
         w.ReleaseDC(None, screen_dc)
+
+
+# --- M8: сквозные клики и фон окна --------------------------------------------
+def set_click_through(hwnd: int, on: bool) -> None:
+    """Окно пропускает мышь насквозь (режим Ctrl+F12). Нужен WS_EX_LAYERED — его ставит прозрачность."""
+    ex = w.GetWindowLongPtrW(hwnd, w.GWL_EXSTYLE)
+    new = (ex | w.WS_EX_TRANSPARENT | w.WS_EX_LAYERED) if on else (ex & ~w.WS_EX_TRANSPARENT)
+    if new != ex:
+        w.SetWindowLongPtrW(hwnd, w.GWL_EXSTYLE, new)
+
+
+def windows_build() -> int:
+    try:
+        return sys.getwindowsversion().build
+    except AttributeError:
+        return 0
+
+
+def _accent(hwnd: int, state: int, abgr: int) -> bool:
+    if w.SetWindowCompositionAttribute is None:
+        return False
+    policy = w.ACCENT_POLICY(state, 2 if state else 0, abgr, 0)
+    data = w.WINDOWCOMPOSITIONATTRIBDATA(w.WCA_ACCENT_POLICY, ctypes.cast(ctypes.byref(policy), ctypes.c_void_p),
+                                         ctypes.sizeof(policy))
+    return bool(w.SetWindowCompositionAttribute(hwnd, ctypes.byref(data)))
+
+
+def set_backdrop(hwnd: int, kind: str, tint_argb: int, dark: bool) -> str:
+    """Фон окна: none | blur | acrylic | mica. Возвращает фактически включённый вид.
+
+    Mica есть только в Windows 11 22H2+, на старых системах вместо неё — Acrylic.
+    tint_argb — цвет подложки (AARRGGBB) для размытия и Acrylic.
+    """
+    build = windows_build()
+    dark_val = ctypes.c_int(1 if dark else 0)
+    w.DwmSetWindowAttribute(hwnd, w.DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(dark_val), ctypes.sizeof(dark_val))
+    if build >= 22621:
+        sbt = ctypes.c_int(w.DWMSBT_MAINWINDOW if kind == "mica" else w.DWMSBT_NONE)
+        w.DwmSetWindowAttribute(hwnd, w.DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(sbt), ctypes.sizeof(sbt))
+    a, r, g, b = (tint_argb >> 24) & 0xFF, (tint_argb >> 16) & 0xFF, (tint_argb >> 8) & 0xFF, tint_argb & 0xFF
+    abgr = (a << 24) | (b << 16) | (g << 8) | r
+    if kind == "mica":
+        if build >= 22621:
+            _accent(hwnd, w.ACCENT_DISABLED, 0)
+            m = w.MARGINS(-1, -1, -1, -1)
+            w.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(m))
+            return "mica"
+        kind = "acrylic"
+    m = w.MARGINS(0, 0, 0, 0)
+    w.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(m))
+    if kind == "acrylic" and _accent(hwnd, w.ACCENT_ENABLE_ACRYLICBLURBEHIND, abgr):
+        return "acrylic"
+    if kind in ("acrylic", "blur") and _accent(hwnd, w.ACCENT_ENABLE_BLURBEHIND, abgr):
+        return "blur"
+    _accent(hwnd, w.ACCENT_DISABLED, 0)
+    return "none"

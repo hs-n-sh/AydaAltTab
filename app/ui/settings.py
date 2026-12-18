@@ -4,21 +4,26 @@
 from __future__ import annotations
 
 import copy
+import datetime
+from pathlib import Path
+import json
 import logging
 
 from PySide6.QtCore import QUrl, Qt, Signal
-from PySide6.QtGui import QDesktopServices, QFont, QKeySequence
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFontComboBox,
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QKeySequence
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog,
+                               QFileDialog, QFontComboBox,
                                QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QKeySequenceEdit,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QPushButton, QScrollArea, QSpinBox, QTableWidget, QTabWidget,
                                QToolButton, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, REPO_URL, __version__, i18n, keys, paths
-from ..config import DEFAULTS, Config
+from ..config import DEFAULTS, Config, _merge, read_json, write_json_atomic
 from ..i18n import t
 from ..rules import RULE_TYPES, is_valid_pattern
 from ..store import AppList
+from ..theme import list_custom_themes
 
 log = logging.getLogger("ayda.settings")
 
@@ -142,7 +147,8 @@ class SettingsDialog(QDialog):
         f.addRow(t("settings.language"), self._combo("language", langs))
         f.addRow(self._note(t("settings.language_note")))
         f.addRow(t("settings.screen"), self._combo("behavior.screen", [
-            ("cursor", t("settings.screen_cursor")), ("primary", t("settings.screen_primary"))]))
+            ("cursor", t("settings.screen_cursor")), ("active", t("settings.screen_active")),
+            ("primary", t("settings.screen_primary"))]))
         f.addRow(t("settings.sort_mode"), self._combo("behavior.sort_mode", [
             ("taskbar", t("sort.taskbar")), ("start_asc", t("sort.start_asc")),
             ("start_desc", t("sort.start_desc"))]))
@@ -212,6 +218,33 @@ class SettingsDialog(QDialog):
         f.addRow(t("settings.theme"), self._combo("appearance.theme", [
             ("system", t("settings.theme_system")), ("light", t("settings.theme_light")),
             ("dark", t("settings.theme_dark"))]))
+        # Тема из файла Themes/*.qss
+        row = QHBoxLayout()
+        themes = [("", t("settings.custom_theme_none"))] + [(n, n) for n in list_custom_themes(paths.THEMES_DIR)]
+        cur = self.config.get("appearance.custom_theme")
+        if cur and cur not in [n for n, _ in themes]:
+            themes.append((cur, cur))
+        row.addWidget(self._combo("appearance.custom_theme", themes), 1)
+        b_themes = QPushButton(t("settings.open_themes"))
+        b_themes.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.THEMES_DIR))))
+        row.addWidget(b_themes)
+        f.addRow(t("settings.custom_theme"), row)
+        # Акцентный цвет
+        row = QHBoxLayout()
+        self.accent_btn = QPushButton()
+        self.accent_btn.clicked.connect(self._pick_accent)
+        b_sys = QPushButton(t("settings.accent_system"))
+        b_sys.clicked.connect(lambda: self._set_accent(""))
+        row.addWidget(self.accent_btn, 1)
+        row.addWidget(b_sys)
+        f.addRow(t("settings.accent"), row)
+        self._show_accent()
+        f.addRow(t("settings.backdrop"), self._combo("appearance.backdrop", [
+            ("none", t("settings.backdrop_none")), ("blur", t("settings.backdrop_blur")),
+            ("acrylic", t("settings.backdrop_acrylic")), ("mica", t("settings.backdrop_mica"))]))
+        f.addRow(t("settings.backdrop_opacity"), self._spin("appearance.backdrop_opacity", 0, 100, 5, " %"))
+        f.addRow(self._note(t("settings.backdrop_note")))
+        f.addRow(t("settings.transparency"), self._spin("appearance.transparency_percent", 10, 95, 5, " %"))
         font = QFontComboBox()
         font.setCurrentFont(QFont(self.config.get("appearance.font_family")))
         font.currentFontChanged.connect(lambda fnt: self._set("appearance.font_family", fnt.family()))
@@ -226,6 +259,27 @@ class SettingsDialog(QDialog):
         f.addRow(t("settings.hints"), self._combo("appearance.hints", [
             ("all", t("settings.hints_all")), ("hidden", t("settings.hints_hidden"))]))
         return self._page(w)
+
+    def _show_accent(self) -> None:
+        val = self.config.get("appearance.accent") or ""
+        if val and QColor(val).isValid():
+            c = QColor(val)
+            fg = "#000000" if c.lightness() > 140 else "#ffffff"
+            self.accent_btn.setText(val)
+            self.accent_btn.setStyleSheet(f"background: {c.name()}; color: {fg};")
+        else:
+            self.accent_btn.setText(t("settings.accent_pick"))
+            self.accent_btn.setStyleSheet("")
+
+    def _pick_accent(self) -> None:
+        start = QColor(self.config.get("appearance.accent") or "#0a64d6")
+        c = QColorDialog.getColor(start, self, t("settings.accent"))
+        if c.isValid():
+            self._set_accent(c.name())
+
+    def _set_accent(self, value: str) -> None:
+        self._set("appearance.accent", value)
+        self._show_accent()
 
     def _tab_preview(self) -> QWidget:
         w = QWidget()
@@ -387,11 +441,64 @@ class SettingsDialog(QDialog):
             b.clicked.connect(lambda _c=False, p=target: QDesktopServices.openUrl(QUrl.fromLocalFile(str(p))))
             lay.addWidget(b)
         lay.addWidget(self._check("system.debug_log", t("settings.debug_log")))
+        for text, fn in ((t("settings.export"), self._export), (t("settings.import"), self._import)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            lay.addWidget(b)
         b_reset = QPushButton(t("settings.reset"))
         b_reset.clicked.connect(self._reset)
         lay.addWidget(b_reset)
         lay.addStretch(1)
         return w
+
+    # --- экспорт / импорт ---------------------------------------------------
+    def _export(self) -> None:
+        name = f"{APP_NAME}-settings-{datetime.date.today():%Y-%m-%d}.json"
+        path, _ = QFileDialog.getSaveFileName(self, t("settings.export_title"), str(paths.BASE_DIR / name),
+                                              t("settings.files_filter"))
+        if not path:
+            return
+        bundle = {
+            "app": APP_NAME, "version": __version__, "format": 1,
+            "settings": self.config.data,
+            "favorites": read_json(paths.FAVORITES_FILE, None),
+            "excluded": read_json(paths.EXCLUDED_FILE, None),
+            "workspaces": read_json(paths.WORKSPACES_FILE, None),
+        }
+        try:
+            write_json_atomic(Path(path), bundle)
+        except OSError as e:
+            QMessageBox.warning(self, APP_NAME, str(e))
+            return
+        QMessageBox.information(self, APP_NAME, t("settings.export_done", path=path))
+
+    def _import(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, t("settings.import_title"), str(paths.BASE_DIR),
+                                              t("settings.files_filter"))
+        if not path:
+            return
+        try:
+            bundle = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+            ok = isinstance(bundle, dict) and bundle.get("app") == APP_NAME \
+                and isinstance(bundle.get("settings"), dict)
+        except (OSError, ValueError):
+            ok = False
+        if not ok:
+            QMessageBox.warning(self, APP_NAME, t("settings.import_bad"))
+            return
+        if QMessageBox.question(self, APP_NAME, t("settings.import_confirm")) != QMessageBox.StandardButton.Yes:
+            return
+        self.config.data = _merge(DEFAULTS, bundle["settings"])
+        for key, file in (("favorites", paths.FAVORITES_FILE), ("excluded", paths.EXCLUDED_FILE),
+                          ("workspaces", paths.WORKSPACES_FILE)):
+            if bundle.get(key) is not None:
+                write_json_atomic(file, bundle[key])
+        self.favorites.load()
+        self.excluded.load()
+        log.info("Импортированы настройки из %s", path)
+        self.changed.emit()
+        self.lists_changed.emit()
+        self._reopen_hint()
 
     def _reset(self) -> None:
         if QMessageBox.question(self, APP_NAME, t("settings.reset_confirm")) != QMessageBox.StandardButton.Yes:

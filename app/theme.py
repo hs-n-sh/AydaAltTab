@@ -1,9 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Цвета оформления: светлая / тёмная / системная тема + акцентный цвет Windows."""
+"""Цвета оформления: светлая / тёмная / системная тема, акцентный цвет, темы из файлов.
+
+Пользовательская тема — файл Themes/<имя>.qss. Цвета для меню задаются строками
+вида «@bg: #2e3440;» (обычно внутри комментария /* ... */), остальное — обычный
+QSS, он применяется к окнам программы. Подробности — Themes/README.md.
+"""
 from __future__ import annotations
 
+import logging
+import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
+from pathlib import Path
+
+log = logging.getLogger("ayda.theme")
 
 from PySide6.QtGui import QColor, QPalette
 
@@ -24,6 +34,7 @@ class Theme:
     star_fav: QColor
     star_excl: QColor
     danger: QColor
+    qss: str = ""          # QSS пользовательской темы (для обычных окон)
 
 
 def _reg_dword(path: str, name: str) -> int | None:
@@ -52,9 +63,55 @@ def system_accent() -> QColor | None:
     return QColor(v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF)
 
 
-def build_theme(mode: str) -> Theme:
-    dark = system_is_dark() if mode == "system" else mode == "dark"
-    accent = system_accent() or QColor("#0a64d6" if not dark else "#4c9ef8")
+_VAR_RE = re.compile(r"@([a-z_]+)\s*:\s*([^;\n]+);")
+COLOR_FIELDS = [f.name for f in fields(Theme) if f.name not in ("dark", "qss")]
+
+
+def list_custom_themes(folder: Path) -> list[str]:
+    """Имена тем (без .qss) в папке Themes."""
+    try:
+        return sorted(p.stem for p in folder.glob("*.qss"))
+    except OSError:
+        return []
+
+
+def parse_theme_file(path: Path) -> tuple[dict[str, str], str]:
+    """Переменные «@имя: значение;» и весь текст QSS (переменные из него вырезаются)."""
+    text = path.read_text(encoding="utf-8-sig")
+    variables = {m.group(1).lower(): m.group(2).strip() for m in _VAR_RE.finditer(text)}
+    qss = _VAR_RE.sub("", text)
+    return variables, qss
+
+
+def build_theme(mode: str, accent_hex: str = "", custom: str = "", themes_dir: Path | None = None) -> Theme:
+    variables: dict[str, str] = {}
+    qss = ""
+    if custom and themes_dir is not None:
+        path = themes_dir / f"{custom}.qss"
+        try:
+            variables, qss = parse_theme_file(path)
+        except (OSError, UnicodeDecodeError) as e:
+            log.error("Тема %s не загружена: %s", path, e)
+    if "dark" in variables:
+        dark = variables["dark"].lower() in ("1", "true", "yes", "dark")
+    else:
+        dark = system_is_dark() if mode == "system" else mode == "dark"
+    accent = QColor(accent_hex) if accent_hex and QColor(accent_hex).isValid() else None
+    if accent is None and QColor(variables.get("accent", "")).isValid():
+        accent = QColor(variables["accent"])
+    theme = _base_theme(dark, accent or system_accent() or QColor("#0a64d6" if not dark else "#4c9ef8"))
+    for name in COLOR_FIELDS:
+        if name in variables and name != "accent":
+            c = QColor(variables[name])
+            if c.isValid():
+                setattr(theme, name, c)
+            else:
+                log.warning("Тема %s: неверный цвет %s = %s", custom, name, variables[name])
+    theme.qss = qss
+    return theme
+
+
+def _base_theme(dark: bool, accent: QColor) -> Theme:
     if dark:
         sel = QColor(accent)
         sel.setAlpha(110)

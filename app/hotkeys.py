@@ -120,3 +120,13 @@ class HotkeyManager(QObject):
         for hk_id in list(self._ids):
             w.UnregisterHotKey(None, hk_id)
         self._ids.clear()
+
+    def unregister(self, name: str) -> None:
+        """Снять одно сочетание по имени действия."""
+        if not self.enabled:
+            return
+        from .winapi import _api as w
+        for hk_id, n in list(self._ids.items()):
+            if n == name:
+                w.UnregisterHotKey(None, hk_id)
+                del self._ids[hk_id]

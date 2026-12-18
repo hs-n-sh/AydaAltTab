@@ -1,0 +1,23 @@
+/* AydaAltTab — тема «Nord» (тёмная, холодные цвета).
+   Цвета меню: строки «@имя: цвет;». Цвет с прозрачностью — #AARRGGBB.
+
+   @dark: true;
+   @bg: #2e3440;
+   @border: #4c566a;
+   @text: #eceff4;
+   @text_dim: #a3adbf;
+   @accent: #88c0d0;
+   @selection: #6688c0d0;
+   @hover: #14ffffff;
+   @search_bg: #3b4252;
+   @search_border: #4c566a;
+   @badge: #8f9bb3;
+   @star_fav: #ebcb8b;
+   @star_excl: #d8dee9;
+   @danger: #bf616a;
+*/
+
+/* Обычный QSS для окон программы (настройки, справка, меню трея) */
+QToolTip { background: #3b4252; color: #eceff4; border: 1px solid #4c566a; }
+QMenu { background: #2e3440; color: #eceff4; border: 1px solid #4c566a; }
+QMenu::item:selected { background: #434c5e; }
