@@ -168,6 +168,8 @@ def force_foreground(hwnd: int, restore: bool = True) -> bool:
         return False
     if restore and w.IsIconic(hwnd):
         w.ShowWindow(hwnd, w.SW_RESTORE)
+    if w.GetForegroundWindow() == hwnd:
+        return True
     if w.SetForegroundWindow(hwnd) and w.GetForegroundWindow() == hwnd:
         return True
     _tap_alt()
@@ -199,3 +201,89 @@ def set_round_corners(hwnd: int) -> None:
     pref = ctypes.c_int(w.DWMWCP_ROUND)
     w.DwmSetWindowAttribute(hwnd, w.DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(pref),
                             ctypes.sizeof(pref))
+
+
+# --- превью: поднятие окна без активации (этап M3) -----------------------------
+_POS_FLAGS = w.SWP_NOMOVE | w.SWP_NOSIZE | w.SWP_NOACTIVATE | w.SWP_NOOWNERZORDER
+
+
+def zorder_snapshot() -> list[int]:
+    """Все окна верхнего уровня сверху вниз (для восстановления порядка)."""
+    hwnds: list[int] = []
+
+    @w.WNDENUMPROC
+    def cb(hwnd, _lp):
+        hwnds.append(hwnd)
+        return True
+
+    w.EnumWindows(cb, 0)
+    return hwnds
+
+
+def is_topmost(hwnd: int) -> bool:
+    return bool(w.GetWindowLongPtrW(hwnd, w.GWL_EXSTYLE) & w.WS_EX_TOPMOST)
+
+
+def is_minimized(hwnd: int) -> bool:
+    return bool(w.IsIconic(hwnd))
+
+
+def is_hung(hwnd: int) -> bool:
+    return bool(w.IsHungAppWindow(hwnd))
+
+
+def is_fullscreen(hwnd: int) -> bool:
+    """Окно без рамки на весь монитор (игры, видео, презентации)."""
+    style = w.GetWindowLongPtrW(hwnd, w.GWL_STYLE)
+    if style & w.WS_CAPTION == w.WS_CAPTION:
+        return False
+    rc = w.RECT()
+    if not w.GetWindowRect(hwnd, ctypes.byref(rc)):
+        return False
+    mon = w.MonitorFromWindow(hwnd, w.MONITOR_DEFAULTTONEAREST)
+    mi = w.MONITORINFO()
+    mi.cbSize = ctypes.sizeof(mi)
+    if not mon or not w.GetMonitorInfoW(mon, ctypes.byref(mi)):
+        return False
+    m = mi.rcMonitor
+    return rc.left <= m.left and rc.top <= m.top and rc.right >= m.right and rc.bottom >= m.bottom
+
+
+def set_topmost(hwnd: int, on: bool) -> bool:
+    after = w.HWND_TOPMOST if on else w.HWND_NOTOPMOST
+    return bool(w.SetWindowPos(hwnd, after, 0, 0, 0, 0, _POS_FLAGS))
+
+
+def place_below(hwnd: int, above: int) -> bool:
+    """Поставить окно в z-порядке сразу под окном above."""
+    return bool(w.SetWindowPos(hwnd, above, 0, 0, 0, 0, _POS_FLAGS))
+
+
+def get_placement(hwnd: int):
+    wp = w.WINDOWPLACEMENT()
+    wp.length = ctypes.sizeof(wp)
+    return wp if w.GetWindowPlacement(hwnd, ctypes.byref(wp)) else None
+
+
+def show_no_activate(hwnd: int) -> None:
+    """Развернуть свёрнутое окно, не делая его активным."""
+    w.ShowWindow(hwnd, w.SW_SHOWNOACTIVATE)
+
+
+def restore_minimized(hwnd: int, placement) -> None:
+    """Вернуть окно в свёрнутое состояние с исходной раскладкой, без активации."""
+    if placement is not None:
+        wp = w.WINDOWPLACEMENT()
+        ctypes.memmove(ctypes.byref(wp), ctypes.byref(placement), ctypes.sizeof(wp))
+        wp.showCmd = w.SW_SHOWMINNOACTIVE
+        if w.SetWindowPlacement(hwnd, ctypes.byref(wp)):
+            return
+    w.ShowWindow(hwnd, w.SW_SHOWMINNOACTIVE)
+
+
+def was_maximized(placement) -> bool:
+    return placement is not None and bool(placement.flags & w.WPF_RESTORETOMAXIMIZED)
+
+
+def maximize(hwnd: int) -> None:
+    w.ShowWindow(hwnd, w.SW_SHOWMAXIMIZED)

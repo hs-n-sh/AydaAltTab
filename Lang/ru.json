@@ -29,5 +29,11 @@
   "hint.settings": "Настройки",
   "msg.not_implemented": "Эта функция появится в следующих версиях",
   "error.hotkey_busy": "Сочетание {key} уже занято другой программой. Измените его в setting.json",
-  "error.activate_failed": "Не удалось переключиться на окно «{title}»"
+  "error.activate_failed": "Не удалось переключиться на окно «{title}»",
+  "error.activate_elevated": "Окно «{title}» запущено от администратора — переключиться на него можно, только запустив AydaAltTab от администратора",
+  "error.hotkey_conflict": "Ошибка в клавишах setting.json: {details}",
+  "error.settings_invalid": "В setting.json ошибка — изменения не применены (подробности в журнале)",
+  "msg.settings_applied": "Настройки применены",
+  "error.hotkey_unparsed": "{action}: «{key}» не распознано",
+  "error.hotkey_duplicate": "«{key}» назначено и {first}, и {second}"
 }
