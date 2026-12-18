@@ -68,23 +68,3 @@ def sort_items(items: list[WindowInfo], mode: str, tracker: OrderTracker) -> lis
 def next_sort_mode(mode: str) -> str:
     i = SORT_MODES.index(mode) if mode in SORT_MODES else -1
     return SORT_MODES[(i + 1) % len(SORT_MODES)]
-
-
-def matches(it: WindowInfo, query: str) -> bool:
-    """Простой поиск: все слова запроса должны встречаться в заголовке или имени exe.
-    Слово вида #1234 — поиск по началу PID. (Нечёткий поиск и транслит — этап M7.)"""
-    q = query.strip().lower()
-    if not q:
-        return True
-    hay = f"{it.title}\n{it.exe_name}".lower()
-    for tok in q.split():
-        if tok.startswith("#") and len(tok) > 1:
-            if not str(it.pid).startswith(tok[1:]):
-                return False
-        elif tok not in hay:
-            return False
-    return True
-
-
-def filter_items(items: list[WindowInfo], query: str) -> list[WindowInfo]:
-    return [it for it in items if matches(it, query)]

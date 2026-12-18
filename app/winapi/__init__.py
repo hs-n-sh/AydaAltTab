@@ -20,7 +20,7 @@ if IS_WINDOWS:
                           set_round_corners, set_topmost, show_no_activate, was_maximized,
                           zorder_snapshot, process_details, launch,
                           list_processes, processes_by_path, kill_process, is_admin,
-                          relaunch_as_admin)
+                          relaunch_as_admin, is_elevated, monitors, minimize, toggle_maximize, center_window, move_to_next_monitor, open_folder_of, file_properties, capture_window)
     from .icons import app_icon, window_icon  # noqa: F401
 else:
     from .fake import (close_window, enumerate_windows, force_foreground,  # noqa: F401
@@ -29,7 +29,7 @@ else:
                        set_round_corners, set_topmost, show_no_activate, was_maximized,
                        window_icon, zorder_snapshot, process_details, launch, app_icon,
                        list_processes, processes_by_path, kill_process, is_admin,
-                       relaunch_as_admin)
+                       relaunch_as_admin, is_elevated, monitors, minimize, toggle_maximize, center_window, move_to_next_monitor, open_folder_of, file_properties, capture_window)
 
 __all__ = ["WindowInfo", "IS_WINDOWS", "enumerate_windows", "window_icon", "force_foreground",
            "foreground_window", "is_window", "close_window", "set_round_corners",
@@ -37,4 +37,4 @@ __all__ = ["WindowInfo", "IS_WINDOWS", "enumerate_windows", "window_icon", "forc
            "set_topmost", "place_below", "get_placement", "show_no_activate",
            "restore_minimized", "was_maximized", "maximize", "process_details", "launch",
            "app_icon", "list_processes", "processes_by_path", "kill_process", "is_admin",
-           "relaunch_as_admin"]
+           "relaunch_as_admin"] + [n.strip() for n in "is_elevated, monitors, minimize, toggle_maximize, center_window, move_to_next_monitor, open_folder_of, file_properties, capture_window".split(",")]

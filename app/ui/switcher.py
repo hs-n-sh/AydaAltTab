@@ -6,12 +6,18 @@ import logging
 
 from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QLabel, QLineEdit, QVBoxLayout, QWidget
+import datetime
+import ntpath
+
+from PySide6.QtCore import QPoint, QUrl
+from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtWidgets import QLabel, QLineEdit, QMenu, QVBoxLayout, QWidget
 
 from .. import actions, keys, paths, winapi
 from ..config import Config, read_json, write_json_atomic
 from ..i18n import t
-from ..model import OrderTracker, filter_items, next_sort_mode, sort_items
+from ..model import OrderTracker, next_sort_mode, sort_items
+from ..search import filter_items
 from ..preview import PreviewManager
 from ..rules import compile_rules
 from ..store import AppEntry, AppList
@@ -19,7 +25,7 @@ from ..theme import Theme
 from ..winapi.types import WindowInfo
 from .confirm import ConfirmDialog
 from .help import HelpDialog
-from .grid import WindowGrid
+from .grid import WindowGrid, describe
 from .hints import HintBar, build_hints
 
 log = logging.getLogger("ayda.switcher")
@@ -89,6 +95,15 @@ class Switcher(QWidget):
         self.grid.mark_provider = self._mark_of
         self.grid.checked_provider = lambda it: it.hwnd in self.marked
         self.grid.markToggled.connect(self._toggle_mark_index)
+        self.grid.count_provider = lambda it: self._app_counts.get(it.app_id, 1)
+        self.grid.contextRequested.connect(self._context_at)
+        self._app_counts: dict[str, int] = {}
+        # Сведения об окне (F1): подсказка рядом с меню, едет за курсором
+        self.info = QLabel(None)
+        self.info.setWindowFlags(Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
+        self.info.setTextFormat(Qt.TextFormat.RichText)
+        self.info.setWordWrap(True)
+        self.info.setMargin(10)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(MARGIN, MARGIN, MARGIN, MARGIN)
@@ -133,6 +148,9 @@ class Switcher(QWidget):
             f" selection-background-color: {th.accent.name()}; }}"
             f"QLineEdit:focus {{ border: 1px solid {th.accent.name()}; }}")
         self.status.setStyleSheet(f"color: {th.text_dim.name()}; background: transparent;")
+        self.info.setStyleSheet(f"QLabel {{ background: {th.search_bg.name()}; color: {th.text.name()};"
+                                f" border: 1px solid {th.border.name()}; }}")
+        self.info.setFont(self.ui_font)
         self.grid.scroll.setStyleSheet(
             f"QScrollBar:horizontal {{ background: transparent; height: 10px; }}"
             f"QScrollBar::handle:horizontal {{ background: {th.badge.name()}; border-radius: 4px;"
@@ -193,6 +211,8 @@ class Switcher(QWidget):
         it = self.grid.current_item()
         if self.isVisible() and it is not None:
             self.preview.schedule(it.hwnd if it.hwnd > 0 else 0)
+        if self.info.isVisible():
+            self._show_info()
 
     # --- открытие / закрытие -----------------------------------------------
     def toggle_or_step(self, back: bool = False) -> None:
@@ -278,6 +298,7 @@ class Switcher(QWidget):
     def hideEvent(self, event):  # noqa: N802
         # Страховка: при любом скрытии меню окна возвращаются на место
         self.preview.end_cancel()
+        self.info.hide()
         self._save_order()
         super().hideEvent(event)
 
@@ -318,6 +339,12 @@ class Switcher(QWidget):
         return WindowInfo(hwnd=-(n + 1), title=entry.name or entry.exe_name, class_name="", pid=0,
                           exe_path=entry.exe_path, extra={"not_running": True, "entry": entry})
 
+    def _count_apps(self) -> None:
+        counts: dict[str, int] = {}
+        for it in self.all_items:
+            counts[it.app_id] = counts.get(it.app_id, 0) + 1
+        self._app_counts = counts
+
     def _base_items(self) -> list[WindowInfo]:
         running = {it.app_id for it in self.all_items}
         if self.filter_mode == FILTER_FAVORITES:
@@ -346,6 +373,7 @@ class Switcher(QWidget):
 
     def _apply_filter(self, select_hwnd: int = 0, keep_index: int | None = None) -> None:
         query = self.search.text()
+        self._count_apps()
         alive = {it.hwnd for it in self.all_items}
         self.marked &= alive
         self.grid.check_slot = bool(self.marked)
@@ -474,13 +502,18 @@ class Switcher(QWidget):
             self.activate_current()
             return True
         if key == K.Key_Escape:
-            if self.search.text():
+            if self.info.isVisible():
+                self.info.hide()
+            elif self.search.text():
                 self.search.clear()
             elif self.marked:
                 self.marked.clear()
                 self._refilter()
             else:
                 self.dismiss(restore_focus=True)
+            return True
+        if key == K.Key_Menu or (key == K.Key_F10 and mods == Qt.KeyboardModifier.ShiftModifier):
+            self._context_for_current()
             return True
         if key == K.Key_Space and not self.search.text() and not (
                 mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)):
@@ -512,6 +545,8 @@ class Switcher(QWidget):
             "kill": self.action_kill,
             "kill_all": self.action_kill_all,
             "help": self.show_help,
+            "info": self.toggle_info,
+            "screenshots": self.open_screenshots,
             "settings": self.open_settings,
         }.get(action)
         if handler:
@@ -738,6 +773,157 @@ class Switcher(QWidget):
         """F12: меню закрывается, открывается окно настроек."""
         self.dismiss(restore_focus=False)
         self.settings_requested.emit()
+
+    # --- M7: сведения, контекстное меню, снимки ----------------------------------
+    def toggle_info(self) -> None:
+        if self.info.isVisible():
+            self.info.hide()
+        else:
+            self._show_info()
+
+    def _show_info(self) -> None:
+        it = self.grid.current_item()
+        r = self.grid.item_rect(self.grid.current) if it is not None else None
+        if it is None or r is None:
+            self.info.hide()
+            return
+        self.info.setText(describe(it, rich=True, count=self._app_counts.get(it.app_id, 1)))
+        self.info.setMaximumWidth(max(320, self.grid.col_w))
+        self.info.adjustSize()
+        row_top = self.grid.mapToGlobal(r.topLeft())
+        geo = self.geometry()
+        avail = self.screen().availableGeometry()
+        x = geo.right() + 6
+        if x + self.info.width() > avail.right():
+            x = geo.left() - 6 - self.info.width()
+        y = max(avail.top(), min(row_top.y(), avail.bottom() - self.info.height()))
+        self.info.move(x, y)
+        self.info.show()
+        self.info.raise_()
+
+    def _context_for_current(self) -> None:
+        i = self.grid.current
+        r = self.grid.item_rect(i)
+        if r is None:
+            return
+        self._context_at(i, self.grid.mapToGlobal(QPoint(r.left() + 40, r.bottom())))
+
+    def _context_at(self, index: int, pos: QPoint) -> None:
+        """Контекстное меню строки (правая кнопка, клавиша Menu, Shift+F10)."""
+        if not (0 <= index < len(self.grid.items)):
+            return
+        it = self.grid.items[index]
+        running = it.hwnd > 0
+        hk = self.config.get("hotkeys")
+        menu = QMenu(self)
+        menu.setFont(self.ui_font)
+
+        def add(text, fn, key="", enabled=True):
+            a = QAction(text + (f"\t{key}" if key else ""), menu)
+            a.setEnabled(enabled)
+            a.triggered.connect(fn)
+            menu.addAction(a)
+            return a
+
+        if self.marked:
+            n = len(self._marked_items())
+            add(t("ctx.close_marked", n=n), self.action_close, hk.get("close", ""))
+            add(t("ctx.kill_marked", n=n), self.action_kill, hk.get("kill", ""))
+            menu.addSeparator()
+        mark = self._mark_of(it)
+        add(t("ctx.unfavorite") if mark == "fav" else t("ctx.favorite"),
+            lambda: self.run_action("favorite"), hk.get("favorite", ""))
+        add(t("ctx.unexclude") if mark == "excl" else t("ctx.exclude"),
+            lambda: self.run_action("exclude"), hk.get("exclude", ""))
+        menu.addSeparator()
+        if running:
+            add(t("ctx.minimize"), lambda: self._window_op(winapi.minimize, it))
+            add(t("ctx.maximize"), lambda: self._window_op(winapi.toggle_maximize, it))
+            topmost = winapi.is_topmost(it.hwnd) and self.preview.shown_hwnd != it.hwnd
+            add(t("ctx.untopmost") if topmost else t("ctx.topmost"),
+                lambda: self._window_op(lambda h: winapi.set_topmost(h, not topmost), it))
+            add(t("ctx.next_monitor"), lambda: self._window_op(winapi.move_to_next_monitor, it),
+                enabled=it.extra.get("monitors", 1) > 1)
+            add(t("ctx.center"), lambda: self._window_op(winapi.center_window, it))
+            menu.addSeparator()
+        add(t("ctx.copy_title"), lambda: self._copy(it.title))
+        add(t("ctx.copy_path"), lambda: self._copy(it.exe_path), enabled=bool(it.exe_path))
+        add(t("ctx.open_folder"), lambda: winapi.open_folder_of(it.exe_path), enabled=bool(it.exe_path))
+        add(t("ctx.properties"), lambda: winapi.file_properties(it.exe_path), enabled=bool(it.exe_path))
+        if running:
+            menu.addSeparator()
+            add(t("ctx.shot_clipboard"), lambda: self.screenshot(it, to_file=False))
+            add(t("ctx.shot_file"), lambda: self.screenshot(it, to_file=True))
+            menu.addSeparator()
+            add(t("ctx.close"), self.action_close, hk.get("close", ""), enabled=not self.marked)
+            add(t("ctx.close_all"), self.action_close_all, hk.get("close_all", ""), enabled=not self.marked)
+            add(t("ctx.kill"), self.action_kill, hk.get("kill", ""), enabled=not self.marked)
+            add(t("ctx.kill_all"), self.action_kill_all, hk.get("kill_all", ""), enabled=not self.marked)
+        menu.addSeparator()
+        add(t("ctx.info"), self.toggle_info, hk.get("info", ""))
+        add(t("ctx.settings"), self.open_settings, hk.get("settings", ""))
+        self._modal = True
+        try:
+            menu.exec(pos)
+        finally:
+            self._modal = False
+        if self.isVisible():
+            self.activateWindow()
+            self.search.setFocus()
+
+    def _window_op(self, fn, it: WindowInfo) -> None:
+        """Действие над окном из контекстного меню; меню остаётся открытым и в фокусе."""
+        self.preview.end_cancel()
+        try:
+            fn(it.hwnd)
+        except Exception:
+            log.exception("Действие над окном %s", it.hwnd)
+        if winapi.IS_WINDOWS and self.isVisible():
+            QTimer.singleShot(150, lambda: winapi.force_foreground(int(self.winId()), restore=False))
+        self._after_change()
+
+    def _copy(self, text: str) -> None:
+        QGuiApplication.clipboard().setText(text or "")
+        self.notify.emit(t("msg.copied"))
+
+    def _screenshots_dir(self):
+        custom = (self.config.get("system.screenshots_dir") or "").strip()
+        from pathlib import Path
+        return Path(custom) if custom else paths.SCREENSHOTS_DIR
+
+    def screenshot(self, it: WindowInfo, to_file: bool) -> None:
+        """Снимок окна в буфер обмена или в файл «программа_дата_время.png»."""
+        img = winapi.capture_window(it.hwnd)
+        if img is None or img.isNull():
+            self.notify.emit(t("error.screenshot_minimized") if it.minimized and not self.preview.shown_hwnd == it.hwnd
+                             else t("error.screenshot_failed"))
+            return
+        if not to_file:
+            QGuiApplication.clipboard().setImage(img)
+            self.notify.emit(t("msg.screenshot_clipboard"))
+            return
+        folder = self._screenshots_dir()
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            log.error("Папка скриншотов %s: %s", folder, e)
+        stem = ntpath.splitext(it.exe_name)[0] or "window"
+        name = f"{stem}_{datetime.datetime.now():%Y-%m-%d_%H-%M-%S}.png"
+        path = folder / name
+        if img.save(str(path), "PNG"):
+            self.notify.emit(t("msg.screenshot_saved", name=name))
+        else:
+            self.notify.emit(t("error.screenshot_failed"))
+
+    def open_screenshots(self) -> None:
+        """F10: открыть папку скриншотов (создаётся при необходимости)."""
+        folder = self._screenshots_dir()
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        self.dismiss(restore_focus=False)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _update_status(self) -> None:
         parts = [t(f"sort.{self.config.get('behavior.sort_mode')}")]
