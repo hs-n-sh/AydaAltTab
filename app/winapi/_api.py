@@ -1,0 +1,209 @@
+# -*- coding: utf-8 -*-
+"""Привязки ctypes к нужным функциям Win32 (только Windows).
+
+Для всех функций задаются argtypes/restype: без этого на 64-битной системе
+дескрипторы обрезаются до 32 бит.
+"""
+from __future__ import annotations
+
+import ctypes
+from ctypes import wintypes as wt
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+dwmapi = ctypes.WinDLL("dwmapi")
+
+IS_64 = ctypes.sizeof(ctypes.c_void_p) == 8
+LRESULT = ctypes.c_ssize_t
+LONG_PTR = ctypes.c_ssize_t
+ULONG_PTR = ctypes.c_size_t
+HANDLE = wt.HANDLE
+
+WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+# --- константы ---------------------------------------------------------------
+GW_OWNER = 4
+GWL_STYLE = -16
+GWL_EXSTYLE = -20
+GA_ROOTOWNER = 3
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_APPWINDOW = 0x00040000
+WS_EX_NOACTIVATE = 0x08000000
+WS_EX_TOPMOST = 0x00000008
+WS_EX_LAYERED = 0x00080000
+WS_EX_TRANSPARENT = 0x00000020
+WS_CHILD = 0x40000000
+
+WM_GETICON = 0x007F
+WM_CLOSE = 0x0010
+WM_HOTKEY = 0x0312
+ICON_SMALL = 0
+ICON_BIG = 1
+ICON_SMALL2 = 2
+GCLP_HICON = -14
+GCLP_HICONSM = -34
+SMTO_ABORTIFHUNG = 0x0002
+SMTO_BLOCK = 0x0001
+
+SW_RESTORE = 9
+SW_SHOW = 5
+SW_MINIMIZE = 6
+SW_SHOWNOACTIVATE = 4
+SW_SHOWMINNOACTIVE = 7
+
+HWND_TOP = 0
+HWND_BOTTOM = 1
+HWND_TOPMOST = -1
+HWND_NOTOPMOST = -2
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
+SWP_SHOWWINDOW = 0x0040
+SWP_NOOWNERZORDER = 0x0200
+
+VK_MENU = 0x12
+KEYEVENTF_EXTENDEDKEY = 0x0001
+KEYEVENTF_KEYUP = 0x0002
+
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+PROCESS_TERMINATE = 0x0001
+ERROR_ACCESS_DENIED = 5
+ERROR_ALREADY_EXISTS = 183
+
+DWMWA_CLOAKED = 14
+DWMWA_WINDOW_CORNER_PREFERENCE = 33
+DWMWCP_ROUND = 2
+
+DIB_RGB_COLORS = 0
+BI_RGB = 0
+
+SHGFI_ICON = 0x000000100
+SHGFI_LARGEICON = 0x000000000
+SHGFI_SMALLICON = 0x000000001
+
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_WIN = 0x0008
+MOD_NOREPEAT = 0x4000
+
+
+# --- структуры ---------------------------------------------------------------
+class ICONINFO(ctypes.Structure):
+    _fields_ = [("fIcon", wt.BOOL), ("xHotspot", wt.DWORD), ("yHotspot", wt.DWORD),
+                ("hbmMask", wt.HBITMAP), ("hbmColor", wt.HBITMAP)]
+
+
+class BITMAP(ctypes.Structure):
+    _fields_ = [("bmType", wt.LONG), ("bmWidth", wt.LONG), ("bmHeight", wt.LONG),
+                ("bmWidthBytes", wt.LONG), ("bmPlanes", wt.WORD), ("bmBitsPixel", wt.WORD),
+                ("bmBits", wt.LPVOID)]
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG),
+                ("biPlanes", wt.WORD), ("biBitCount", wt.WORD), ("biCompression", wt.DWORD),
+                ("biSizeImage", wt.DWORD), ("biXPelsPerMeter", wt.LONG),
+                ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD), ("biClrImportant", wt.DWORD)]
+
+
+class BITMAPINFO(ctypes.Structure):
+    _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wt.DWORD * 3)]
+
+
+class FILETIME(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", wt.DWORD), ("dwHighDateTime", wt.DWORD)]
+
+    @property
+    def value(self) -> int:
+        return (self.dwHighDateTime << 32) | self.dwLowDateTime
+
+
+class SHFILEINFOW(ctypes.Structure):
+    _fields_ = [("hIcon", wt.HICON), ("iIcon", ctypes.c_int), ("dwAttributes", wt.DWORD),
+                ("szDisplayName", wt.WCHAR * 260), ("szTypeName", wt.WCHAR * 80)]
+
+
+class MSG(ctypes.Structure):
+    _fields_ = [("hwnd", wt.HWND), ("message", wt.UINT), ("wParam", wt.WPARAM),
+                ("lParam", wt.LPARAM), ("time", wt.DWORD), ("pt", wt.POINT)]
+
+
+def _f(dll, name, restype, *argtypes):
+    fn = getattr(dll, name)
+    fn.restype = restype
+    fn.argtypes = list(argtypes)
+    return fn
+
+
+# --- user32 ------------------------------------------------------------------
+EnumWindows = _f(user32, "EnumWindows", wt.BOOL, WNDENUMPROC, wt.LPARAM)
+EnumChildWindows = _f(user32, "EnumChildWindows", wt.BOOL, wt.HWND, WNDENUMPROC, wt.LPARAM)
+IsWindow = _f(user32, "IsWindow", wt.BOOL, wt.HWND)
+IsWindowVisible = _f(user32, "IsWindowVisible", wt.BOOL, wt.HWND)
+IsIconic = _f(user32, "IsIconic", wt.BOOL, wt.HWND)
+IsZoomed = _f(user32, "IsZoomed", wt.BOOL, wt.HWND)
+IsHungAppWindow = _f(user32, "IsHungAppWindow", wt.BOOL, wt.HWND)
+GetWindowTextLengthW = _f(user32, "GetWindowTextLengthW", ctypes.c_int, wt.HWND)
+GetWindowTextW = _f(user32, "GetWindowTextW", ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
+GetClassNameW = _f(user32, "GetClassNameW", ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
+GetWindowThreadProcessId = _f(user32, "GetWindowThreadProcessId", wt.DWORD, wt.HWND,
+                              ctypes.POINTER(wt.DWORD))
+GetWindow = _f(user32, "GetWindow", wt.HWND, wt.HWND, wt.UINT)
+GetAncestor = _f(user32, "GetAncestor", wt.HWND, wt.HWND, wt.UINT)
+if IS_64:
+    GetWindowLongPtrW = _f(user32, "GetWindowLongPtrW", LONG_PTR, wt.HWND, ctypes.c_int)
+    SetWindowLongPtrW = _f(user32, "SetWindowLongPtrW", LONG_PTR, wt.HWND, ctypes.c_int, LONG_PTR)
+    GetClassLongPtrW = _f(user32, "GetClassLongPtrW", ULONG_PTR, wt.HWND, ctypes.c_int)
+else:  # pragma: no cover — 32-битный Python
+    GetWindowLongPtrW = _f(user32, "GetWindowLongW", LONG_PTR, wt.HWND, ctypes.c_int)
+    SetWindowLongPtrW = _f(user32, "SetWindowLongW", LONG_PTR, wt.HWND, ctypes.c_int, LONG_PTR)
+    GetClassLongPtrW = _f(user32, "GetClassLongW", ULONG_PTR, wt.HWND, ctypes.c_int)
+SendMessageTimeoutW = _f(user32, "SendMessageTimeoutW", LRESULT, wt.HWND, wt.UINT, wt.WPARAM,
+                         wt.LPARAM, wt.UINT, wt.UINT, ctypes.POINTER(ULONG_PTR))
+PostMessageW = _f(user32, "PostMessageW", wt.BOOL, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+GetForegroundWindow = _f(user32, "GetForegroundWindow", wt.HWND)
+SetForegroundWindow = _f(user32, "SetForegroundWindow", wt.BOOL, wt.HWND)
+BringWindowToTop = _f(user32, "BringWindowToTop", wt.BOOL, wt.HWND)
+ShowWindow = _f(user32, "ShowWindow", wt.BOOL, wt.HWND, ctypes.c_int)
+SetWindowPos = _f(user32, "SetWindowPos", wt.BOOL, wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int,
+                  ctypes.c_int, ctypes.c_int, wt.UINT)
+AttachThreadInput = _f(user32, "AttachThreadInput", wt.BOOL, wt.DWORD, wt.DWORD, wt.BOOL)
+AllowSetForegroundWindow = _f(user32, "AllowSetForegroundWindow", wt.BOOL, wt.DWORD)
+keybd_event = _f(user32, "keybd_event", None, wt.BYTE, wt.BYTE, wt.DWORD, ULONG_PTR)
+GetDC = _f(user32, "GetDC", wt.HDC, wt.HWND)
+ReleaseDC = _f(user32, "ReleaseDC", ctypes.c_int, wt.HWND, wt.HDC)
+GetIconInfo = _f(user32, "GetIconInfo", wt.BOOL, wt.HICON, ctypes.POINTER(ICONINFO))
+DestroyIcon = _f(user32, "DestroyIcon", wt.BOOL, wt.HICON)
+PrivateExtractIconsW = _f(user32, "PrivateExtractIconsW", wt.UINT, wt.LPCWSTR, ctypes.c_int,
+                          ctypes.c_int, ctypes.c_int, ctypes.POINTER(wt.HICON),
+                          ctypes.POINTER(wt.UINT), wt.UINT, wt.UINT)
+RegisterHotKey = _f(user32, "RegisterHotKey", wt.BOOL, wt.HWND, ctypes.c_int, wt.UINT, wt.UINT)
+UnregisterHotKey = _f(user32, "UnregisterHotKey", wt.BOOL, wt.HWND, ctypes.c_int)
+
+# --- kernel32 ----------------------------------------------------------------
+GetCurrentThreadId = _f(kernel32, "GetCurrentThreadId", wt.DWORD)
+GetCurrentProcessId = _f(kernel32, "GetCurrentProcessId", wt.DWORD)
+OpenProcess = _f(kernel32, "OpenProcess", HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
+CloseHandle = _f(kernel32, "CloseHandle", wt.BOOL, HANDLE)
+QueryFullProcessImageNameW = _f(kernel32, "QueryFullProcessImageNameW", wt.BOOL, HANDLE,
+                                wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD))
+GetProcessTimes = _f(kernel32, "GetProcessTimes", wt.BOOL, HANDLE, ctypes.POINTER(FILETIME),
+                     ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME))
+CreateMutexW = _f(kernel32, "CreateMutexW", HANDLE, wt.LPVOID, wt.BOOL, wt.LPCWSTR)
+
+# --- gdi32 -------------------------------------------------------------------
+GetObjectW = _f(gdi32, "GetObjectW", ctypes.c_int, wt.HANDLE, ctypes.c_int, wt.LPVOID)
+GetDIBits = _f(gdi32, "GetDIBits", ctypes.c_int, wt.HDC, wt.HBITMAP, wt.UINT, wt.UINT, wt.LPVOID,
+               ctypes.POINTER(BITMAPINFO), wt.UINT)
+DeleteObject = _f(gdi32, "DeleteObject", wt.BOOL, wt.HANDLE)
+
+# --- shell32 / dwmapi --------------------------------------------------------
+SHGetFileInfoW = _f(shell32, "SHGetFileInfoW", ULONG_PTR, wt.LPCWSTR, wt.DWORD,
+                    ctypes.POINTER(SHFILEINFOW), wt.UINT, wt.UINT)
+DwmGetWindowAttribute = _f(dwmapi, "DwmGetWindowAttribute", ctypes.c_long, wt.HWND, wt.DWORD,
+                           wt.LPVOID, wt.DWORD)
+DwmSetWindowAttribute = _f(dwmapi, "DwmSetWindowAttribute", ctypes.c_long, wt.HWND, wt.DWORD,
+                           wt.LPVOID, wt.DWORD)

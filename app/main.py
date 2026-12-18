@@ -1,0 +1,112 @@
+# -*- coding: utf-8 -*-
+"""Запуск приложения: настройки, язык, один экземпляр, трей, горячие клавиши, меню.
+
+Аргументы командной строки:
+  --show    показать меню в уже работающей копии (или запустить и показать)
+  --exit    завершить работающую копию
+  --debug   подробный лог
+"""
+from __future__ import annotations
+
+import logging
+import sys
+
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication
+
+from . import APP_NAME, __version__, i18n, paths
+from .config import Config
+from .hotkeys import HotkeyManager
+from .i18n import t
+from .logging_utils import setup_logging
+from .single_instance import SingleInstance
+from .theme import build_theme
+from .ui.switcher import Switcher
+from .ui.tray import Tray
+
+log = logging.getLogger("ayda")
+
+
+class AppController:
+    def __init__(self, app: QApplication, config: Config, instance: SingleInstance):
+        self.app = app
+        self.config = config
+        self.instance = instance
+        self.theme = build_theme(config.get("appearance.theme"))
+        self.switcher = Switcher(config, self.theme)
+        self.tray = Tray(app.windowIcon())
+        self.tray.show_requested.connect(lambda: self.switcher.open_menu())
+        self.tray.settings_requested.connect(lambda: self.notify(t("msg.not_implemented")))
+        self.tray.exit_requested.connect(self.quit)
+        self.switcher.notify.connect(self.notify)
+        if config.get("system.tray_icon"):
+            self.tray.show()
+        self.hotkeys = HotkeyManager()
+        self.hotkeys.triggered.connect(self.on_hotkey)
+        self.register_hotkeys()
+        instance.command.connect(self.on_command)
+
+    def register_hotkeys(self) -> None:
+        self.hotkeys.unregister_all()
+        busy = []
+        for name in ("show", "show_back"):
+            key = self.config.get(f"hotkeys.{name}")
+            if key and not self.hotkeys.register(name, key):
+                busy.append(key)
+        if busy:
+            self.notify(t("error.hotkey_busy", key=", ".join(busy)))
+
+    def on_hotkey(self, name: str) -> None:
+        if name == "show":
+            self.switcher.toggle_or_step(back=False)
+        elif name == "show_back":
+            self.switcher.toggle_or_step(back=True)
+
+    def on_command(self, cmd: str) -> None:
+        log.info("Команда от второй копии: %s", cmd)
+        if cmd == "exit":
+            self.quit()
+        else:
+            self.switcher.open_menu()
+
+    def notify(self, text: str) -> None:
+        log.info("Сообщение: %s", text)
+        self.tray.message(text)
+
+    def quit(self) -> None:
+        self.hotkeys.unregister_all()
+        self.tray.hide()
+        self.app.quit()
+
+
+def run(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv if argv is None else argv)
+    config = Config()
+    paths.ensure_dirs()
+    config.load()
+    setup_logging(debug="--debug" in argv or bool(config.get("system.debug_log")))
+    log.info("%s %s, Python %s, папка %s", APP_NAME, __version__, sys.version.split()[0], paths.BASE_DIR)
+    i18n.set_language(config.get("language"))
+
+    app = QApplication(argv)
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(__version__)
+    app.setQuitOnLastWindowClosed(False)
+    icon_path = paths.asset("icon.ico")
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
+
+    instance = SingleInstance()
+    if not instance.is_primary():
+        cmd = "exit" if "--exit" in argv else "show"
+        instance.send(cmd)
+        return 0
+    if "--exit" in argv:
+        return 0
+    instance.listen()
+
+    controller = AppController(app, config, instance)
+    if "--show" in argv:
+        QTimer.singleShot(100, controller.switcher.open_menu)
+    return app.exec()
