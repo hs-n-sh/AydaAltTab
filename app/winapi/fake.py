@@ -151,3 +151,20 @@ def was_maximized(placement) -> bool:
 
 def maximize(hwnd: int) -> None:
     calls.append(("maximize", hwnd))
+
+
+# --- избранное ------------------------------------------------------------------
+launched: list[tuple] = []
+
+
+def process_details(pid: int) -> dict:
+    return {"aumid": "", "cmdline": f"fake.exe --pid {pid}"}
+
+
+def launch(exe_path: str, aumid: str = "", args: str = "") -> bool:
+    launched.append((exe_path, aumid, args))
+    return True
+
+
+def app_icon(exe_path: str, size: int) -> QImage:
+    return window_icon(0, exe_path, size)

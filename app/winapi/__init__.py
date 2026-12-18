@@ -18,17 +18,18 @@ if IS_WINDOWS:
                           foreground_window, get_placement, is_fullscreen, is_hung, is_minimized,
                           is_topmost, is_window, maximize, place_below, restore_minimized,
                           set_round_corners, set_topmost, show_no_activate, was_maximized,
-                          zorder_snapshot)
-    from .icons import window_icon  # noqa: F401
+                          zorder_snapshot, process_details, launch)
+    from .icons import app_icon, window_icon  # noqa: F401
 else:
     from .fake import (close_window, enumerate_windows, force_foreground,  # noqa: F401
                        foreground_window, get_placement, is_fullscreen, is_hung, is_minimized,
                        is_topmost, is_window, maximize, place_below, restore_minimized,
                        set_round_corners, set_topmost, show_no_activate, was_maximized,
-                       window_icon, zorder_snapshot)
+                       window_icon, zorder_snapshot, process_details, launch, app_icon)
 
 __all__ = ["WindowInfo", "IS_WINDOWS", "enumerate_windows", "window_icon", "force_foreground",
            "foreground_window", "is_window", "close_window", "set_round_corners",
            "zorder_snapshot", "is_topmost", "is_minimized", "is_hung", "is_fullscreen",
            "set_topmost", "place_below", "get_placement", "show_no_activate",
-           "restore_minimized", "was_maximized", "maximize"]
+           "restore_minimized", "was_maximized", "maximize", "process_details", "launch",
+           "app_icon"]

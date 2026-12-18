@@ -6,13 +6,14 @@ import logging
 
 from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QLineEdit, QVBoxLayout, QWidget
 
-from .. import keys, winapi
-from ..config import Config
+from .. import keys, paths, winapi
+from ..config import Config, read_json, write_json_atomic
 from ..i18n import t
-from ..model import OrderTracker, filter_items, sort_items
+from ..model import OrderTracker, filter_items, next_sort_mode, sort_items
 from ..preview import PreviewManager
+from ..store import AppEntry, AppList
 from ..theme import Theme
 from ..winapi.types import WindowInfo
 from .grid import WindowGrid
@@ -24,14 +25,26 @@ MARGIN = 10
 SPACING = 8
 
 
+FILTER_FAVORITES = "favorites"
+FILTER_EXCLUDED = "excluded"
+
+
 class Switcher(QWidget):
     notify = Signal(str)   # короткое сообщение пользователю (через трей)
+    save_config = Signal()  # меню изменило настройки (например, сортировку) — сохранить файл
 
     def __init__(self, config: Config, theme: Theme):
         super().__init__(None)
         self.config = config
         self.theme = theme
         self.tracker = OrderTracker()
+        self.tracker.load_json(read_json(paths.ORDER_FILE, {}))
+        self._order_saved = self.tracker.to_json()
+        self.favorites = AppList(paths.FAVORITES_FILE)
+        self.favorites.load()
+        self.excluded = AppList(paths.EXCLUDED_FILE)
+        self.excluded.load()
+        self.filter_mode: str | None = None
         self.all_items: list[WindowInfo] = []
         self.prev_foreground = 0
         self._anchor_top: int | None = None
@@ -59,11 +72,15 @@ class Switcher(QWidget):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._on_search)
         self.search.installEventFilter(self)
+        # Индикатор режима справа в строке поиска: сортировка и фильтр
+        self.status = QLabel(self.search)
+        self.status.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.grid = WindowGrid(theme, self.ui_font, icon_size, bool(ap["show_exe"]),
                                self._icon_for, self)
         self.grid.activated.connect(lambda _i: self.activate_current())
         self.grid.middleClicked.connect(self._close_index)
         self.grid.currentChanged.connect(self._on_current_changed)
+        self.grid.mark_provider = self._mark_of
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(MARGIN, MARGIN, MARGIN, MARGIN)
@@ -106,6 +123,7 @@ class Switcher(QWidget):
             f" border: 1px solid {th.search_border.name()}; border-radius: 6px; padding: 4px 8px;"
             f" selection-background-color: {th.accent.name()}; }}"
             f"QLineEdit:focus {{ border: 1px solid {th.accent.name()}; }}")
+        self.status.setStyleSheet(f"color: {th.text_dim.name()}; background: transparent;")
         self.grid.scroll.setStyleSheet(
             f"QScrollBar:horizontal {{ background: transparent; height: 10px; }}"
             f"QScrollBar::handle:horizontal {{ background: {th.badge.name()}; border-radius: 4px;"
@@ -130,7 +148,10 @@ class Switcher(QWidget):
         size = self.grid.icon_size
         img = None
         try:
-            img = winapi.window_icon(it.hwnd, it.exe_path, int(size * self._dpr))
+            if it.extra.get("not_running"):
+                img = winapi.app_icon(it.exe_path, int(size * self._dpr))
+            else:
+                img = winapi.window_icon(it.hwnd, it.exe_path, int(size * self._dpr))
         except Exception as e:  # иконка не критична
             log.debug("Иконка %s: %s", it.hwnd, e)
         if img is not None and not img.isNull():
@@ -162,7 +183,7 @@ class Switcher(QWidget):
     def _on_current_changed(self, index: int) -> None:
         it = self.grid.current_item()
         if self.isVisible() and it is not None:
-            self.preview.schedule(it.hwnd)
+            self.preview.schedule(it.hwnd if it.hwnd > 0 else 0)
 
     # --- открытие / закрытие -----------------------------------------------
     def toggle_or_step(self, back: bool = False) -> None:
@@ -183,6 +204,8 @@ class Switcher(QWidget):
         self.search.blockSignals(True)
         self.search.clear()
         self.search.blockSignals(False)
+        # При каждом открытии фильтр сброшен, сортировка сохраняется
+        self.filter_mode = None
         self.reload(select_hwnd=self.prev_foreground)
         if back and self.grid.items:
             self.grid.move("prev")
@@ -211,6 +234,9 @@ class Switcher(QWidget):
         it = self.grid.current_item()
         if it is None:
             return
+        if it.extra.get("not_running"):
+            self._launch(it)
+            return
         self._switching = True
         try:
             self.preview.end_commit(it.hwnd)
@@ -231,10 +257,25 @@ class Switcher(QWidget):
         key = "error.activate_elevated" if it.access_denied else "error.activate_failed"
         self.notify.emit(t(key, title=it.title))
 
+    def _launch(self, it: WindowInfo) -> None:
+        entry: AppEntry = it.extra["entry"]
+        self.preview.end_cancel()
+        if winapi.launch(entry.exe_path, entry.aumid, entry.args):
+            self.hide()
+        else:
+            self.notify.emit(t("error.launch_failed", name=entry.name or entry.exe_name))
+
     def hideEvent(self, event):  # noqa: N802
         # Страховка: при любом скрытии меню окна возвращаются на место
         self.preview.end_cancel()
+        self._save_order()
         super().hideEvent(event)
+
+    def _save_order(self) -> None:
+        data = self.tracker.to_json()
+        if data != self._order_saved:
+            write_json_atomic(paths.ORDER_FILE, data)
+            self._order_saved = data
 
     # --- данные ------------------------------------------------------------
     def reload(self, select_hwnd: int = 0) -> None:
@@ -248,15 +289,51 @@ class Switcher(QWidget):
         self.all_items = sort_items(items, bh["sort_mode"], self.tracker)
         self._apply_filter(select_hwnd=select_hwnd)
 
+    def _mark_of(self, it: WindowInfo) -> str | None:
+        if it.app_id in self.excluded:
+            return "excl"
+        if it.app_id in self.favorites:
+            return "fav"
+        return None
+
+    @staticmethod
+    def _pseudo_item(entry: AppEntry, n: int) -> WindowInfo:
+        """Строка для программы из списка, которая сейчас не запущена."""
+        return WindowInfo(hwnd=-(n + 1), title=entry.name or entry.exe_name, class_name="", pid=0,
+                          exe_path=entry.exe_path, extra={"not_running": True, "entry": entry})
+
+    def _base_items(self) -> list[WindowInfo]:
+        running = {it.app_id for it in self.all_items}
+        if self.filter_mode == FILTER_FAVORITES:
+            items = [it for it in self.all_items
+                     if it.app_id in self.favorites and it.app_id not in self.excluded]
+            rest = [e for e in self.favorites.entries() if e.id.lower() not in running]
+        elif self.filter_mode == FILTER_EXCLUDED:
+            items = [it for it in self.all_items if it.app_id in self.excluded]
+            rest = [e for e in self.excluded.entries() if e.id.lower() not in running]
+        else:
+            return [it for it in self.all_items if it.app_id not in self.excluded]
+        # Не запущенные — внизу, в порядке добавления
+        rest.sort(key=lambda e: e.added)
+        return items + [self._pseudo_item(e, n) for n, e in enumerate(rest)]
+
+    def _empty_text(self, base: list[WindowInfo], query: str) -> str:
+        if base and query.strip():
+            return t("empty.no_match")
+        if self.filter_mode == FILTER_FAVORITES:
+            return t("empty.no_favorites")
+        if self.filter_mode == FILTER_EXCLUDED:
+            return t("empty.no_excluded")
+        if self.all_items:
+            return t("empty.all_excluded")
+        return t("empty.no_windows")
+
     def _apply_filter(self, select_hwnd: int = 0, keep_index: int | None = None) -> None:
         query = self.search.text()
-        items = filter_items(self.all_items, query)
-        if not self.all_items:
-            self.grid.empty_text = t("empty.no_windows")
-        elif query.strip():
-            self.grid.empty_text = t("empty.no_match")
-        else:
-            self.grid.empty_text = t("empty.no_windows")
+        base = self._base_items()
+        items = filter_items(base, query)
+        self.grid.empty_text = self._empty_text(base, query)
+        self._update_status()
         idx = 0
         if select_hwnd:
             idx = next((i for i, it in enumerate(items) if it.hwnd == select_hwnd), 0)
@@ -274,6 +351,8 @@ class Switcher(QWidget):
         if not (0 <= index < len(self.grid.items)):
             return
         it = self.grid.items[index]
+        if it.hwnd <= 0:  # не запущенная программа — закрывать нечего
+            return
         winapi.close_window(it.hwnd)
         # Даём приложению время закрыться и обновляем список, оставаясь на той же позиции
         QTimer.singleShot(350, lambda: self._refresh_keep(index))
@@ -393,9 +472,81 @@ class Switcher(QWidget):
         return False
 
     def run_action(self, action: str) -> None:
-        """Действие из строки подсказок / клавиши. Реализуются по этапам M4–M9."""
+        """Действие из строки подсказок / клавиши. Остальные появятся на этапах M5–M9."""
         log.debug("Действие %s", action)
-        self.notify.emit(t("msg.not_implemented"))
+        handler = {
+            "sort": self.cycle_sort,
+            "favorite": lambda: self.toggle_mark(self.favorites, self.excluded),
+            "exclude": lambda: self.toggle_mark(self.excluded, self.favorites),
+            "filter_favorites": lambda: self.toggle_filter(FILTER_FAVORITES),
+            "filter_excluded": lambda: self.toggle_filter(FILTER_EXCLUDED),
+        }.get(action)
+        if handler:
+            handler()
+        else:
+            self.notify.emit(t("msg.not_implemented"))
+
+    def _refilter(self, keep_hwnd: int = 0, keep_index: int | None = None) -> None:
+        if keep_hwnd:
+            self._apply_filter(select_hwnd=keep_hwnd)
+        else:
+            self._apply_filter(keep_index=keep_index if keep_index is not None else self.grid.current)
+        if self.isVisible():
+            self.update_geometry(self.screen(), recenter=False)
+
+    def cycle_sort(self) -> None:
+        mode = next_sort_mode(self.config.get("behavior.sort_mode"))
+        self.config.set("behavior.sort_mode", mode)
+        self.save_config.emit()
+        cur = self.grid.current_item()
+        self.all_items = sort_items(self.all_items, mode, self.tracker)
+        self._refilter(keep_hwnd=cur.hwnd if cur and cur.hwnd > 0 else 0)
+
+    def toggle_mark(self, target: AppList, other: AppList) -> None:
+        """F3 / F4: добавить в список или убрать. Избранное и исключённые взаимоисключающие."""
+        it = self.grid.current_item()
+        if it is None:
+            return
+        app_id = (it.extra["entry"].id if it.extra.get("not_running") else it.app_id)
+        if app_id in target:
+            target.remove(app_id)
+        else:
+            if it.extra.get("not_running"):
+                entry = it.extra["entry"]
+            else:
+                details = winapi.process_details(it.pid) if it.pid else {}
+                entry = AppEntry(id=app_id, exe_path=it.exe_path, name=it.title,
+                                 aumid=details.get("aumid", ""), cmdline=details.get("cmdline", ""))
+            other.remove(app_id)
+            target.add(entry)
+        # Строка могла исчезнуть из текущего вида — остаёмся на той же позиции
+        self._refilter(keep_index=self.grid.current)
+
+    def toggle_filter(self, mode: str) -> None:
+        cur = self.grid.current_item()
+        self.filter_mode = None if self.filter_mode == mode else mode
+        self._refilter(keep_hwnd=cur.hwnd if cur and cur.hwnd > 0 else 0)
+
+    def _update_status(self) -> None:
+        parts = [t(f"sort.{self.config.get('behavior.sort_mode')}")]
+        if self.filter_mode:
+            parts.append(t(f"filter.{self.filter_mode}"))
+        self.status.setText("  ·  ".join(parts))
+        self.status.adjustSize()
+        self.hints.active = {f"filter_{self.filter_mode}"} if self.filter_mode else set()
+        self.hints.update()
+        self._place_status()
+
+    def _place_status(self) -> None:
+        clear_w = 26  # место под кнопку очистки поиска
+        w = self.status.sizeHint().width()
+        h = self.search.height()
+        self.status.setGeometry(self.search.width() - w - clear_w, 0, w, h)
+        self.search.setTextMargins(0, 0, w + 6, 0)
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self._place_status()
 
     def _on_hint_clicked(self, action: str) -> None:
         self.run_action(action)

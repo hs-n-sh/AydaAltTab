@@ -110,6 +110,11 @@ def exe_icon(path: str, size: int) -> QImage | None:
     return img
 
 
+def app_icon(exe_path: str, size: int) -> QImage | None:
+    """Иконка программы без окна (не запущенное избранное)."""
+    return exe_icon(exe_path, size)
+
+
 def window_icon(hwnd: int, exe_path: str, size: int) -> QImage | None:
     """Иконка окна. Для больших размеров сначала пробуем иконку exe (она чётче)."""
     if size > 32:

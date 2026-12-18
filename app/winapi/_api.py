@@ -14,6 +14,7 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
+ntdll = ctypes.WinDLL("ntdll")
 
 IS_64 = ctypes.sizeof(ctypes.c_void_p) == 8
 LRESULT = ctypes.c_ssize_t
@@ -219,6 +220,9 @@ QueryFullProcessImageNameW = _f(kernel32, "QueryFullProcessImageNameW", wt.BOOL,
                                 wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD))
 GetProcessTimes = _f(kernel32, "GetProcessTimes", wt.BOOL, HANDLE, ctypes.POINTER(FILETIME),
                      ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME))
+# Windows 8+: идентификатор приложения Магазина (AUMID) процесса
+GetApplicationUserModelId = _f(kernel32, "GetApplicationUserModelId", ctypes.c_long, HANDLE,
+                               ctypes.POINTER(wt.UINT), wt.LPWSTR)
 CreateMutexW = _f(kernel32, "CreateMutexW", HANDLE, wt.LPVOID, wt.BOOL, wt.LPCWSTR)
 
 # --- gdi32 -------------------------------------------------------------------
@@ -230,6 +234,11 @@ DeleteObject = _f(gdi32, "DeleteObject", wt.BOOL, wt.HANDLE)
 # --- shell32 / dwmapi --------------------------------------------------------
 SHGetFileInfoW = _f(shell32, "SHGetFileInfoW", ULONG_PTR, wt.LPCWSTR, wt.DWORD,
                     ctypes.POINTER(SHFILEINFOW), wt.UINT, wt.UINT)
+ShellExecuteW = _f(shell32, "ShellExecuteW", wt.HINSTANCE, wt.HWND, wt.LPCWSTR, wt.LPCWSTR,
+                   wt.LPCWSTR, wt.LPCWSTR, ctypes.c_int)
+# Командная строка процесса (класс 60, Windows 8.1+)
+NtQueryInformationProcess = _f(ntdll, "NtQueryInformationProcess", ctypes.c_long, HANDLE,
+                               ctypes.c_int, wt.LPVOID, wt.ULONG, ctypes.POINTER(wt.ULONG))
 DwmGetWindowAttribute = _f(dwmapi, "DwmGetWindowAttribute", ctypes.c_long, wt.HWND, wt.DWORD,
                            wt.LPVOID, wt.DWORD)
 DwmSetWindowAttribute = _f(dwmapi, "DwmSetWindowAttribute", ctypes.c_long, wt.HWND, wt.DWORD,
