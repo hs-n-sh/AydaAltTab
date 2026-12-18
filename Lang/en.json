@@ -4,7 +4,7 @@
   "tray.show": "Show menu",
   "tray.settings": "Settings…",
   "tray.exit": "Exit",
-  "search.placeholder": "Search: window title, program name, #PID",
+  "search.placeholder": "Search: window, program, #PID",
   "empty.no_windows": "No open windows",
   "empty.no_match": "Nothing found.\nEsc — clear search",
   "empty.all_excluded": "All windows are excluded.\nExcluded list — F6",
@@ -35,5 +35,12 @@
   "error.settings_invalid": "setting.json has an error — changes were not applied (see the log)",
   "msg.settings_applied": "Settings applied",
   "error.hotkey_unparsed": "{action}: “{key}” is not recognized",
-  "error.hotkey_duplicate": "“{key}” is assigned to both {first} and {second}"
+  "error.hotkey_duplicate": "“{key}” is assigned to both {first} and {second}",
+  "sort.taskbar": "⇅ taskbar",
+  "sort.start_asc": "⇅ oldest",
+  "sort.start_desc": "⇅ newest",
+  "filter.favorites": "★ favorites",
+  "filter.excluded": "★ excluded",
+  "empty.no_excluded": "No excluded programs.\nExclude a program — F4",
+  "error.launch_failed": "Could not start “{name}”"
 }

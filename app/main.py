@@ -42,6 +42,7 @@ class AppController:
         self.tray.settings_requested.connect(lambda: self.notify(t("msg.not_implemented")))
         self.tray.exit_requested.connect(self.quit)
         self.switcher.notify.connect(self.notify)
+        self.switcher.save_config.connect(self.save_config)
         if config.get("system.tray_icon"):
             self.tray.show()
         self.hotkeys = HotkeyManager()
@@ -95,6 +96,11 @@ class AppController:
         self.register_hotkeys()
         self._check_hotkeys()
         self.notify(t("msg.settings_applied"))
+
+    def save_config(self) -> None:
+        """Сохранение настроек самой программой (без сообщения «настройки применены»)."""
+        self.config.save()
+        self._config_snapshot = json.dumps(self.config.data, sort_keys=True)
 
     def _check_hotkeys(self) -> None:
         problems = keys.check_hotkeys(self.config.get("hotkeys"))

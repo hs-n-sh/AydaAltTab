@@ -58,6 +58,7 @@ class HintBar(QWidget):
         super().__init__(parent)
         self.theme = theme
         self.hints: list[Hint] = []
+        self.active: set[str] = set()   # включённые режимы (фильтры) подсвечиваются
         self.setFont(font)
         self._key_font = QFont(font)
         self._key_font.setPointSizeF(max(6.0, font.pointSizeF() * 0.85))
@@ -102,6 +103,10 @@ class HintBar(QWidget):
         for h in self.hints:
             if h.rect is None:
                 continue
+            if h.action in self.active:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(self.theme.selection)
+                p.drawRoundedRect(h.rect.adjusted(-4, -1, 4, 1), 4, 4)
             p.setFont(self.font())
             p.setPen(h.color)
             gw = fm.horizontalAdvance(h.glyph)

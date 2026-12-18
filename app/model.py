@@ -36,6 +36,20 @@ class OrderTracker:
         for a in [a for a in self._app_seq if a not in alive_apps]:
             del self._app_seq[a]
 
+    # --- сохранение порядка программ между запусками (data/order.json) ------
+    def to_json(self) -> dict:
+        return {"counter": self._counter, "apps": dict(self._app_seq)}
+
+    def load_json(self, data: dict) -> None:
+        if not isinstance(data, dict):
+            return
+        apps = data.get("apps")
+        if isinstance(apps, dict):
+            self._app_seq = {str(k): int(v) for k, v in apps.items() if isinstance(v, int)}
+        counter = data.get("counter")
+        if isinstance(counter, int):
+            self._counter = max(counter, max(self._app_seq.values(), default=0))
+
     def window_seq(self, it: WindowInfo) -> int:
         return self._win_seq.get(it.hwnd, 1 << 62)
 
@@ -49,6 +63,11 @@ def sort_items(items: list[WindowInfo], mode: str, tracker: OrderTracker) -> lis
     if mode == "start_desc":
         return sorted(items, key=lambda it: (-(it.create_time or 0), -tracker.window_seq(it)))
     return sorted(items, key=lambda it: (tracker.app_seq(it), tracker.window_seq(it)))
+
+
+def next_sort_mode(mode: str) -> str:
+    i = SORT_MODES.index(mode) if mode in SORT_MODES else -1
+    return SORT_MODES[(i + 1) % len(SORT_MODES)]
 
 
 def matches(it: WindowInfo, query: str) -> bool:

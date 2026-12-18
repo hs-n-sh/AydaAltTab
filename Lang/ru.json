@@ -4,7 +4,7 @@
   "tray.show": "Показать меню",
   "tray.settings": "Настройки…",
   "tray.exit": "Выход",
-  "search.placeholder": "Поиск: название окна, имя программы, #PID",
+  "search.placeholder": "Поиск: окно, программа, #PID",
   "empty.no_windows": "Нет открытых окон",
   "empty.no_match": "Ничего не найдено.\nEsc — очистить поиск",
   "empty.all_excluded": "Все окна исключены.\nСписок исключённых — F6",
@@ -35,5 +35,12 @@
   "error.settings_invalid": "В setting.json ошибка — изменения не применены (подробности в журнале)",
   "msg.settings_applied": "Настройки применены",
   "error.hotkey_unparsed": "{action}: «{key}» не распознано",
-  "error.hotkey_duplicate": "«{key}» назначено и {first}, и {second}"
+  "error.hotkey_duplicate": "«{key}» назначено и {first}, и {second}",
+  "sort.taskbar": "⇅ панель задач",
+  "sort.start_asc": "⇅ ранние",
+  "sort.start_desc": "⇅ поздние",
+  "filter.favorites": "★ избранные",
+  "filter.excluded": "★ исключённые",
+  "empty.no_excluded": "Исключённых нет.\nИсключить программу — F4",
+  "error.launch_failed": "Не удалось запустить «{name}»"
 }

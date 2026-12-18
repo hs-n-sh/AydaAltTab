@@ -9,8 +9,8 @@ from __future__ import annotations
 import math
 from typing import Callable
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QScrollBar, QToolTip, QWidget
 
 from ..i18n import t
@@ -41,6 +41,9 @@ class WindowGrid(QWidget):
         self.col_w = 300
         self.col_offset = 0
         self.empty_text = ""
+        # Функция «звезда строки»: 'fav' | 'excl' | None
+        self.mark_provider: Callable[[WindowInfo], str | None] = lambda _it: None
+        self._star_slot = False
         self.setFont(font)
         self._small = QFont(font)
         self._small.setPointSizeF(max(6.0, font.pointSizeF() * 0.9))
@@ -85,6 +88,8 @@ class WindowGrid(QWidget):
         self.items = items
         self.hover = -1
         self.col_offset = 0
+        # Место под звезду резервируем, если она есть хоть у одной строки (ровные столбцы)
+        self._star_slot = any(self.mark_provider(it) for it in items)
         self._update_scrollbar()
         self.set_current(current if items else -1, force=True)
 
@@ -236,6 +241,19 @@ class WindowGrid(QWidget):
             p.drawRoundedRect(r.adjusted(0, 1, 0, -1), 6, 6)
         x = r.left() + self.PAD_X
         right = r.right() - self.PAD_X
+        not_running = bool(it.extra.get("not_running"))
+        if not_running:
+            p.setOpacity(0.5)
+        # Звезда: жёлтая — избранное, чёрная — исключённое
+        if self._star_slot:
+            mark = self.mark_provider(it)
+            if mark:
+                star = 14
+                paint_star(p, QRectF(x, r.center().y() - star / 2 + 1, star, star),
+                           th.star_fav if mark == "fav" else th.star_excl,
+                           QColor(0, 0, 0, 90) if mark == "fav" else
+                           (QColor("#5a5a5a") if th.dark else QColor(0, 0, 0, 0)))
+            x += 14 + 6
         # Иконка
         pm = self.icon_provider(it)
         if pm is not None and not pm.isNull():
@@ -252,8 +270,16 @@ class WindowGrid(QWidget):
             p.setPen(th.text_dim)
             p.drawText(QRect(right - ew, r.top(), ew, r.height()), Qt.AlignmentFlag.AlignVCenter, exe)
             right -= ew + 10
-        # Отметка «свёрнуто»
-        if it.minimized:
+        # Отметка «не запущено» / «свёрнуто»
+        if not_running:
+            fm_s = QFontMetrics(self._small)
+            label = t("row.not_running")
+            lw = fm_s.horizontalAdvance(label)
+            p.setFont(self._small)
+            p.setPen(th.text_dim)
+            p.drawText(QRect(right - lw, r.top(), lw, r.height()), Qt.AlignmentFlag.AlignVCenter, label)
+            right -= lw + 10
+        elif it.minimized:
             bw = 12
             by = r.center().y()
             pen = QPen(th.badge)
@@ -270,6 +296,7 @@ class WindowGrid(QWidget):
         p.setFont(self.font())
         p.setPen(th.text if it.title else th.text_dim)
         p.drawText(QRect(x, r.top(), max(0, right - x), r.height()), Qt.AlignmentFlag.AlignVCenter, title)
+        p.setOpacity(1.0)
 
     # --- мышь --------------------------------------------------------------
     def mouseMoveEvent(self, e):  # noqa: N802
@@ -279,8 +306,11 @@ class WindowGrid(QWidget):
             self.update()
             if i >= 0:
                 it = self.items[i]
-                state = t("row.minimized") if it.minimized else ""
-                tip = f"{it.title}\n{it.exe_path or it.exe_name}\nPID {it.pid}" + (f"\n{state}" if state else "")
+                if it.extra.get("not_running"):
+                    tip = f"{it.title}\n{it.exe_path}\n{t('row.not_running')}"
+                else:
+                    state = t("row.minimized") if it.minimized else ""
+                    tip = f"{it.title}\n{it.exe_path or it.exe_name}\nPID {it.pid}" + (f"\n{state}" if state else "")
                 QToolTip.showText(e.globalPosition().toPoint(), tip, self)
             else:
                 QToolTip.hideText()
@@ -311,3 +341,29 @@ class WindowGrid(QWidget):
             self.scroll.setValue(self.scroll.value() + step)
         else:
             self.move("down" if step > 0 else "up")
+
+
+def paint_star(p: QPainter, rect: QRectF, fill: QColor, outline: QColor) -> None:
+    """Пятиконечная звезда, вписанная в rect."""
+    import math as _m
+    cx, cy = rect.center().x(), rect.center().y() + rect.height() * 0.04
+    ro = min(rect.width(), rect.height()) / 2
+    ri = ro * 0.45
+    path = QPainterPath()
+    for k in range(10):
+        ang = -_m.pi / 2 + k * _m.pi / 5
+        rad = ro if k % 2 == 0 else ri
+        pt = QPointF(cx + rad * _m.cos(ang), cy + rad * _m.sin(ang))
+        path.moveTo(pt) if k == 0 else path.lineTo(pt)
+    path.closeSubpath()
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setBrush(fill)
+    if outline.alpha():
+        pen = QPen(outline)
+        pen.setWidthF(1.0)
+        p.setPen(pen)
+    else:
+        p.setPen(Qt.PenStyle.NoPen)
+    p.drawPath(path)
+    p.restore()

@@ -287,3 +287,51 @@ def was_maximized(placement) -> bool:
 
 def maximize(hwnd: int) -> None:
     w.ShowWindow(hwnd, w.SW_SHOWMAXIMIZED)
+
+
+# --- избранное: сведения о процессе и запуск (этап M4) ------------------------
+class _UNICODE_STRING(ctypes.Structure):
+    _fields_ = [("Length", wt.USHORT), ("MaximumLength", wt.USHORT), ("Buffer", wt.LPWSTR)]
+
+
+def process_details(pid: int) -> dict:
+    """AUMID (для приложений Магазина) и командная строка процесса. Пустые строки, если недоступно."""
+    result = {"aumid": "", "cmdline": ""}
+    h = w.OpenProcess(w.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return result
+    try:
+        n = wt.UINT(512)
+        buf = ctypes.create_unicode_buffer(n.value)
+        if w.GetApplicationUserModelId(h, ctypes.byref(n), buf) == 0:
+            result["aumid"] = buf.value
+        size = 65536
+        raw = ctypes.create_string_buffer(size)
+        ret = wt.ULONG(0)
+        if w.NtQueryInformationProcess(h, 60, raw, size, ctypes.byref(ret)) == 0:
+            us = _UNICODE_STRING.from_buffer(raw)
+            if us.Buffer and us.Length:
+                result["cmdline"] = ctypes.wstring_at(us.Buffer, us.Length // 2)
+    except OSError as e:
+        log.debug("process_details(%s): %s", pid, e)
+    finally:
+        w.CloseHandle(h)
+    return result
+
+
+def launch(exe_path: str, aumid: str = "", args: str = "") -> bool:
+    """Запуск программы: приложения Магазина — через shell:AppsFolder, остальные — по пути exe."""
+    import os
+    # Разрешаем запущенной программе забрать фокус у нас
+    w.AllowSetForegroundWindow(w.ASFW_ANY)
+    if aumid:
+        r = w.ShellExecuteW(None, "open", "explorer.exe", f"shell:AppsFolder\\{aumid}", None, w.SW_SHOW)
+    else:
+        if not exe_path:
+            return False
+        cwd = os.path.dirname(exe_path) or None
+        r = w.ShellExecuteW(None, "open", exe_path, args or None, cwd, w.SW_SHOW)
+    ok = (r or 0) > 32
+    if not ok:
+        log.warning("Не удалось запустить %s (%s): код %s", exe_path, aumid, r)
+    return ok
