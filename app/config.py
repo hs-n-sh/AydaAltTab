@@ -1,0 +1,183 @@
+# -*- coding: utf-8 -*-
+"""Настройки программы (setting.json).
+
+* Значения по умолчанию описаны в DEFAULTS.
+* Отсутствующие или испорченные ключи берутся из DEFAULTS — файл можно
+  спокойно править руками.
+* Запись атомарная: сначала во временный файл, затем замена; прошлая
+  версия сохраняется как setting.json.bak.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Any
+
+from . import paths
+
+log = logging.getLogger("ayda.config")
+
+SCHEMA = 1
+
+DEFAULTS: dict[str, Any] = {
+    "schema": SCHEMA,
+    # auto | ru | en (имя файла в папке Lang без .json)
+    "language": "auto",
+    "hotkeys": {
+        # Глобальные (работают из любой программы)
+        "show": "Win+End",
+        "show_back": "Shift+Win+End",
+        # Внутри меню
+        "info": "F1",
+        "help": "Ctrl+F1",
+        "sort": "F2",
+        "favorite": "F3",
+        "exclude": "F4",
+        "filter_favorites": "F5",
+        "filter_excluded": "F6",
+        "close": "F7",
+        "close_all": "Ctrl+F7",
+        "kill": "F8",
+        "kill_all": "Ctrl+F8",
+        "mark": "F9",
+        "screenshots": "F10",
+        "transparency": "F11",
+        "passthrough": "Ctrl+F12",
+        "settings": "F12",
+    },
+    "appearance": {
+        # system | light | dark
+        "theme": "system",
+        "custom_theme": "",
+        "font_family": "Segoe UI",
+        "font_size": 10,
+        "icon_size": 24,
+        # Ширина одного столбца, % от ширины экрана
+        "column_width_percent": 30,
+        # Максимальная высота меню, % от высоты рабочей области
+        "max_height_percent": 80,
+        # 0 = сколько поместится
+        "max_rows_per_column": 0,
+        # Непрозрачность меню в режимах F11 / Ctrl+F12, %
+        "transparency_percent": 55,
+        "show_exe": True,
+        # all | compact | hidden
+        "hints": "all",
+    },
+    "behavior": {
+        # Задержка показа окна под курсором, мс (0 = выкл.)
+        "preview_delay_ms": 500,
+        "close_on_focus_loss": True,
+        # cursor | active | primary — на каком экране показывать меню
+        "screen": "cursor",
+        "show_minimized": True,
+        "show_untitled": False,
+        # off | 1-0 | 01-99
+        "row_numbering": "off",
+        # taskbar | start_asc | start_desc
+        "sort_mode": "taskbar",
+        "confirm_kill": True,
+        "confirm_group": True,
+        "replace_alt_tab": False,
+    },
+    "system": {
+        "tray_icon": True,
+        "autostart": False,
+        "check_updates": False,
+        "debug_log": False,
+        "screenshots_dir": "",
+    },
+}
+
+
+def _merge(defaults: Any, loaded: Any) -> Any:
+    """Глубокое слияние: берём из loaded только ключи с подходящим типом."""
+    if isinstance(defaults, dict):
+        result = {}
+        src = loaded if isinstance(loaded, dict) else {}
+        for key, dval in defaults.items():
+            result[key] = _merge(dval, src[key]) if key in src else copy.deepcopy(dval)
+        # Неизвестные ключи сохраняем (на случай более новой версии файла)
+        for key, lval in src.items():
+            if key not in result:
+                result[key] = lval
+        return result
+    if isinstance(defaults, bool):
+        return loaded if isinstance(loaded, bool) else defaults
+    if isinstance(defaults, (int, float)) and not isinstance(defaults, bool):
+        if isinstance(loaded, (int, float)) and not isinstance(loaded, bool):
+            return type(defaults)(loaded)
+        return defaults
+    if isinstance(defaults, str):
+        return loaded if isinstance(loaded, str) else defaults
+    return loaded if loaded is not None else defaults
+
+
+class Config:
+    def __init__(self, path: Path = paths.SETTINGS_FILE):
+        self.path = path
+        self.data: dict[str, Any] = copy.deepcopy(DEFAULTS)
+
+    # --- доступ -------------------------------------------------------------
+    def get(self, dotted: str, default: Any = None) -> Any:
+        node: Any = self.data
+        for part in dotted.split("."):
+            if not isinstance(node, dict) or part not in node:
+                return default
+            node = node[part]
+        return node
+
+    def set(self, dotted: str, value: Any) -> None:
+        parts = dotted.split(".")
+        node = self.data
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = value
+
+    # --- файл ---------------------------------------------------------------
+    def load(self) -> None:
+        if not self.path.exists():
+            log.info("Файл настроек не найден, создаю %s", self.path)
+            self.save()
+            return
+        try:
+            loaded = json.loads(self.path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as e:
+            log.error("Не удалось прочитать %s: %s — использую значения по умолчанию", self.path, e)
+            return
+        self.data = _merge(DEFAULTS, loaded)
+        self.data["schema"] = SCHEMA
+
+    def save(self) -> None:
+        write_json_atomic(self.path, self.data)
+
+
+def write_json_atomic(path: Path, data: Any) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        if path.exists():
+            bak = path.with_suffix(path.suffix + ".bak")
+            try:
+                if bak.exists():
+                    bak.unlink()
+                path.replace(bak)
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    except OSError as e:
+        log.error("Не удалось сохранить %s: %s", path, e)
+
+
+def read_json(path: Path, default: Any) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError) as e:
+        log.error("Не удалось прочитать %s: %s", path, e)
+        return default

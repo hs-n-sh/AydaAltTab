@@ -1,0 +1,49 @@
+# -*- coding: utf-8 -*-
+"""Иконка в области уведомлений (можно отключить в настройках)."""
+from __future__ import annotations
+
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QAction, QIcon
+from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+
+from ..i18n import t
+
+
+class Tray(QObject):
+    show_requested = Signal()
+    settings_requested = Signal()
+    exit_requested = Signal()
+
+    def __init__(self, icon: QIcon, parent=None):
+        super().__init__(parent)
+        self.icon = QSystemTrayIcon(icon, self)
+        self.icon.setToolTip(t("tray.tooltip"))
+        self.menu = QMenu()
+        a_show = QAction(t("tray.show"), self.menu)
+        a_show.triggered.connect(self.show_requested)
+        a_settings = QAction(t("tray.settings"), self.menu)
+        a_settings.triggered.connect(self.settings_requested)
+        a_exit = QAction(t("tray.exit"), self.menu)
+        a_exit.triggered.connect(self.exit_requested)
+        self.menu.addAction(a_show)
+        self.menu.addAction(a_settings)
+        self.menu.addSeparator()
+        self.menu.addAction(a_exit)
+        self.icon.setContextMenu(self.menu)
+        self.icon.activated.connect(self._on_activated)
+
+    def _on_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger,
+                      QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.show_requested.emit()
+
+    def show(self) -> None:
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.icon.show()
+
+    def hide(self) -> None:
+        self.icon.hide()
+
+    def message(self, text: str) -> None:
+        if self.icon.isVisible():
+            self.icon.showMessage("AydaAltTab", text, QSystemTrayIcon.MessageIcon.Information, 2500)

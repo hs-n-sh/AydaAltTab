@@ -1,0 +1,3 @@
+# Зависимости для сборки (build.bat ставит их в build\venv)
+-r requirements.txt
+pyinstaller>=6.16
