@@ -21,6 +21,7 @@ class WindowGrid(QWidget):
     activated = Signal(int)        # двойной клик по строке
     currentChanged = Signal(int)
     middleClicked = Signal(int)
+    markToggled = Signal(int)      # Ctrl+клик по строке
 
     GAP = 8          # между столбцами
     PAD_X = 8        # внутренний отступ строки
@@ -44,6 +45,9 @@ class WindowGrid(QWidget):
         # Функция «звезда строки»: 'fav' | 'excl' | None
         self.mark_provider: Callable[[WindowInfo], str | None] = lambda _it: None
         self._star_slot = False
+        # Отмеченные строки (множественный выбор): функция «отмечена ли строка»
+        self.checked_provider: Callable[[WindowInfo], bool] = lambda _it: False
+        self.check_slot = False
         self.setFont(font)
         self._small = QFont(font)
         self._small.setPointSizeF(max(6.0, font.pointSizeF() * 0.9))
@@ -242,6 +246,20 @@ class WindowGrid(QWidget):
         x = r.left() + self.PAD_X
         right = r.right() - self.PAD_X
         not_running = bool(it.extra.get("not_running"))
+        # Галочка множественного выбора
+        if self.check_slot:
+            if self.checked_provider(it):
+                box = QRectF(x, r.center().y() - 7 + 1, 14, 14)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(th.accent)
+                p.drawRoundedRect(box, 3, 3)
+                pen = QPen(QColor("white"))
+                pen.setWidthF(2.0)
+                p.setPen(pen)
+                p.drawPolyline([QPointF(box.left() + 3, box.center().y()),
+                                QPointF(box.left() + 6, box.bottom() - 3.5),
+                                QPointF(box.right() - 3, box.top() + 3.5)])
+            x += 14 + 6
         if not_running:
             p.setOpacity(0.5)
         # Звезда: жёлтая — избранное, чёрная — исключённое
@@ -325,6 +343,8 @@ class WindowGrid(QWidget):
             return
         if e.button() == Qt.MouseButton.LeftButton:
             self.set_current(i)
+            if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.markToggled.emit(i)
         elif e.button() == Qt.MouseButton.MiddleButton:
             self.middleClicked.emit(i)
 

@@ -42,5 +42,22 @@
   "filter.favorites": "★ favorites",
   "filter.excluded": "★ excluded",
   "empty.no_excluded": "No excluded programs.\nExclude a program — F4",
-  "error.launch_failed": "Could not start “{name}”"
+  "error.launch_failed": "Could not start “{name}”",
+  "status.marked": "☑ {n}",
+  "confirm.yes": "Yes",
+  "confirm.no": "Cancel",
+  "confirm.kill_yes": "Terminate",
+  "confirm.close_marked": "Close the marked windows ({n})?",
+  "confirm.close_all": "Close all {name} windows ({n})?",
+  "confirm.kill": "Terminate the {name} process? Unsaved data will be lost.",
+  "confirm.kill_marked": "Terminate the processes of the marked windows ({n})? Unsaved data will be lost.",
+  "confirm.kill_all": "Terminate all {name} processes ({n})? Unsaved data will be lost.",
+  "confirm.pid_no_window": "Process without a window, PID {pid}",
+  "confirm.warn_explorer": "Warning: this is Explorer or the Store app host — the taskbar, desktop or app windows will disappear. Explorer usually restarts by itself.",
+  "msg.marked_only": "With marked rows only closing and terminating work (F7, F8)",
+  "msg.not_closed": "The window “{title}” did not close. Terminate the process — {key}",
+  "error.kill_protected": "{name} is a system process and cannot be terminated",
+  "error.kill_denied": "Could not terminate {n} process(es). They probably run as administrator — restart AydaAltTab as administrator (tray menu)",
+  "tray.run_as_admin": "Restart as administrator",
+  "error.relaunch_failed": "Restart as administrator was cancelled"
 }

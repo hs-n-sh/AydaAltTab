@@ -168,3 +168,36 @@ def launch(exe_path: str, aumid: str = "", args: str = "") -> bool:
 
 def app_icon(exe_path: str, size: int) -> QImage:
     return window_icon(0, exe_path, size)
+
+
+# --- закрытие и завершение -------------------------------------------------------
+killed: list[int] = []
+
+
+def list_processes() -> list[tuple[int, int, str]]:
+    import ntpath
+    seen = {}
+    for w in _windows:
+        seen.setdefault(w.pid, (w.pid, 1, ntpath.basename(w.exe_path)))
+    return list(seen.values())
+
+
+def processes_by_path(exe_path: str) -> list[int]:
+    return sorted({w.pid for w in _windows if w.exe_path.lower() == exe_path.lower()})
+
+
+def kill_process(pid: int) -> str:
+    if pid == 4006:  # имитация процесса, запущенного от администратора
+        return "denied"
+    killed.append(pid)
+    _windows[:] = [w for w in _windows if w.pid != pid]
+    return "ok"
+
+
+def is_admin() -> bool:
+    return False
+
+
+def relaunch_as_admin(exe: str, params: str, cwd: str) -> bool:
+    calls.append(("runas", exe, params))
+    return True

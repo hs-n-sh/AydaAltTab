@@ -335,3 +335,69 @@ def launch(exe_path: str, aumid: str = "", args: str = "") -> bool:
     if not ok:
         log.warning("Не удалось запустить %s (%s): код %s", exe_path, aumid, r)
     return ok
+
+
+# --- закрытие и завершение процессов (этап M5) --------------------------------
+def list_processes() -> list[tuple[int, int, str]]:
+    """Все процессы: (pid, pid родителя, имя exe)."""
+    snap = w.CreateToolhelp32Snapshot(w.TH32CS_SNAPPROCESS, 0)
+    if not snap or snap == w.INVALID_HANDLE_VALUE:
+        return []
+    result = []
+    try:
+        pe = w.PROCESSENTRY32W()
+        pe.dwSize = ctypes.sizeof(pe)
+        ok = w.Process32FirstW(snap, ctypes.byref(pe))
+        while ok:
+            result.append((pe.th32ProcessID, pe.th32ParentProcessID, pe.szExeFile))
+            ok = w.Process32NextW(snap, ctypes.byref(pe))
+    finally:
+        w.CloseHandle(snap)
+    return result
+
+
+def processes_by_path(exe_path: str) -> list[int]:
+    """PID всех процессов, запущенных из того же exe (сравнение полного пути)."""
+    import ntpath
+    if not exe_path:
+        return []
+    name = ntpath.basename(exe_path).lower()
+    target = exe_path.lower()
+    pids = []
+    for pid, _ppid, exe in list_processes():
+        if exe.lower() != name:
+            continue
+        path, _created, _denied = process_info(pid)
+        # Путь недоступен (нет прав) — считаем по имени, пользователь увидит список в подтверждении
+        if not path or path.lower() == target:
+            pids.append(pid)
+    return pids
+
+
+def kill_process(pid: int) -> str:
+    """Принудительно завершить процесс. Результат: ok | denied | gone | error."""
+    h = w.OpenProcess(w.PROCESS_TERMINATE, False, pid)
+    if not h:
+        err = ctypes.get_last_error()
+        if err == w.ERROR_ACCESS_DENIED:
+            return "denied"
+        return "gone" if err == 87 else "error"  # 87 — неверный параметр: процесса уже нет
+    try:
+        if w.TerminateProcess(h, 1):
+            return "ok"
+        return "denied" if ctypes.get_last_error() == w.ERROR_ACCESS_DENIED else "error"
+    finally:
+        w.CloseHandle(h)
+
+
+def is_admin() -> bool:
+    try:
+        return bool(w.IsUserAnAdmin())
+    except OSError:
+        return False
+
+
+def relaunch_as_admin(exe: str, params: str, cwd: str) -> bool:
+    """Запуск копии с запросом прав администратора (окно UAC). False — отказ или ошибка."""
+    r = w.ShellExecuteW(None, "runas", exe, params, cwd, w.SW_SHOW)
+    return (r or 0) > 32
