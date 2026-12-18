@@ -13,10 +13,12 @@ from ..config import Config, read_json, write_json_atomic
 from ..i18n import t
 from ..model import OrderTracker, filter_items, next_sort_mode, sort_items
 from ..preview import PreviewManager
+from ..rules import compile_rules
 from ..store import AppEntry, AppList
 from ..theme import Theme
 from ..winapi.types import WindowInfo
 from .confirm import ConfirmDialog
+from .help import HelpDialog
 from .grid import WindowGrid
 from .hints import HintBar, build_hints
 
@@ -33,6 +35,7 @@ FILTER_EXCLUDED = "excluded"
 class Switcher(QWidget):
     notify = Signal(str)   # короткое сообщение пользователю (через трей)
     save_config = Signal()  # меню изменило настройки (например, сортировку) — сохранить файл
+    settings_requested = Signal()
 
     def __init__(self, config: Config, theme: Theme):
         super().__init__(None)
@@ -109,6 +112,7 @@ class Switcher(QWidget):
         self.search.setPlaceholderText(t("search.placeholder"))
         self._icons.clear()
         self._local_keys = keys.build_local_map(self.config.get("hotkeys"))
+        self._rules = compile_rules(self.config.get("exclusion_rules"))
         self.preview.delay_ms = max(0, min(5000, int(bh["preview_delay_ms"])))
         self.preview.skip_fullscreen = bool(bh["preview_skip_fullscreen"])
         self.preview.restore_minimized = bool(bh["preview_restore_minimized"])
@@ -295,8 +299,14 @@ class Switcher(QWidget):
         self.all_items = sort_items(items, bh["sort_mode"], self.tracker)
         self._apply_filter(select_hwnd=select_hwnd)
 
+    def _by_rule(self, it: WindowInfo) -> bool:
+        return it.hwnd > 0 and any(r.matches(it) for r in self._rules)
+
+    def _is_excluded(self, it: WindowInfo) -> bool:
+        return it.app_id in self.excluded or self._by_rule(it)
+
     def _mark_of(self, it: WindowInfo) -> str | None:
-        if it.app_id in self.excluded:
+        if self._is_excluded(it):
             return "excl"
         if it.app_id in self.favorites:
             return "fav"
@@ -312,13 +322,13 @@ class Switcher(QWidget):
         running = {it.app_id for it in self.all_items}
         if self.filter_mode == FILTER_FAVORITES:
             items = [it for it in self.all_items
-                     if it.app_id in self.favorites and it.app_id not in self.excluded]
+                     if it.app_id in self.favorites and not self._is_excluded(it)]
             rest = [e for e in self.favorites.entries() if e.id.lower() not in running]
         elif self.filter_mode == FILTER_EXCLUDED:
-            items = [it for it in self.all_items if it.app_id in self.excluded]
+            items = [it for it in self.all_items if self._is_excluded(it)]
             rest = [e for e in self.excluded.entries() if e.id.lower() not in running]
         else:
-            return [it for it in self.all_items if it.app_id not in self.excluded]
+            return [it for it in self.all_items if not self._is_excluded(it)]
         # Не запущенные — внизу, в порядке добавления
         rest.sort(key=lambda e: e.added)
         return items + [self._pseudo_item(e, n) for n, e in enumerate(rest)]
@@ -501,6 +511,8 @@ class Switcher(QWidget):
             "close_all": self.action_close_all,
             "kill": self.action_kill,
             "kill_all": self.action_kill_all,
+            "help": self.show_help,
+            "settings": self.open_settings,
         }.get(action)
         if handler:
             handler()
@@ -529,6 +541,9 @@ class Switcher(QWidget):
         if it is None:
             return
         app_id = (it.extra["entry"].id if it.extra.get("not_running") else it.app_id)
+        if self._by_rule(it) and app_id not in self.excluded:
+            self.notify.emit(t("msg.excluded_by_rule"))
+            return
         if app_id in target:
             target.remove(app_id)
         else:
@@ -698,6 +713,31 @@ class Switcher(QWidget):
             self.notify.emit(t("error.kill_denied", n=len(denied)))
         self._after_change()
         return True
+
+    # --- M6: справка и настройки ---------------------------------------------
+    def show_help(self) -> None:
+        """Ctrl+F1: справка поверх меню; после закрытия меню снова активно."""
+        self.preview.end_cancel()
+        self._modal = True
+        try:
+            dlg = HelpDialog(self, self.theme, self.ui_font, self.config.get("hotkeys"))
+            screen = self.screen().availableGeometry()
+            dlg.resize(int(screen.width() * 0.45), int(screen.height() * 0.7))
+            dlg.move(screen.center().x() - dlg.width() // 2, screen.center().y() - dlg.height() // 2)
+            dlg.exec()
+        finally:
+            self._modal = False
+        self.raise_()
+        self.activateWindow()
+        self.search.setFocus()
+        if winapi.IS_WINDOWS and self.isVisible():
+            winapi.force_foreground(int(self.winId()), restore=False)
+        self._on_current_changed(self.grid.current)
+
+    def open_settings(self) -> None:
+        """F12: меню закрывается, открывается окно настроек."""
+        self.dismiss(restore_focus=False)
+        self.settings_requested.emit()
 
     def _update_status(self) -> None:
         parts = [t(f"sort.{self.config.get('behavior.sort_mode')}")]

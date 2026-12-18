@@ -5,6 +5,7 @@
   --show    показать меню в уже работающей копии (или запустить и показать)
   --exit    завершить работающую копию
   --debug   подробный лог
+  --settings открыть настройки
   --replace занять место работающей копии (перезапуск от администратора)
 """
 from __future__ import annotations
@@ -14,17 +15,17 @@ import sys
 
 import json
 
-from PySide6.QtCore import QFileSystemWatcher, QTimer
+from PySide6.QtCore import QFileSystemWatcher, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from . import APP_NAME, __version__, i18n, keys, paths
+from . import APP_NAME, __version__, autostart, i18n, keys, paths
 from .config import Config
 from .hotkeys import HotkeyManager
 from .i18n import t
 from .logging_utils import setup_logging
 from .single_instance import SingleInstance
-from .theme import build_theme
+from .theme import build_palette, build_theme
 from .ui.switcher import Switcher
 from .ui.tray import Tray
 
@@ -37,12 +38,15 @@ class AppController:
         self.config = config
         self.instance = instance
         self.theme = build_theme(config.get("appearance.theme"))
+        app.setPalette(build_palette(self.theme))
         self.switcher = Switcher(config, self.theme)
+        self.settings_dialog = None
         from . import winapi
         self.tray = Tray(app.windowIcon(), show_admin=winapi.IS_WINDOWS and not winapi.is_admin())
         self.tray.admin_requested.connect(self.relaunch_as_admin)
         self.tray.show_requested.connect(lambda: self.switcher.open_menu())
-        self.tray.settings_requested.connect(lambda: self.notify(t("msg.not_implemented")))
+        self.tray.settings_requested.connect(self.open_settings)
+        self.switcher.settings_requested.connect(self.open_settings)
         self.tray.exit_requested.connect(self.quit)
         self.switcher.notify.connect(self.notify)
         self.switcher.save_config.connect(self.save_config)
@@ -53,6 +57,10 @@ class AppController:
         self.register_hotkeys()
         instance.command.connect(self.on_command)
         self._check_hotkeys()
+        # Портативность: если папку перенесли, обновляем путь в автозапуске
+        if config.get("system.autostart"):
+            autostart.apply(True)
+        self._autostart = bool(config.get("system.autostart"))
         # Слежение за setting.json: правки применяются без перезапуска
         self._config_snapshot = json.dumps(config.data, sort_keys=True)
         self._watcher = QFileSystemWatcher(self.app)
@@ -89,16 +97,61 @@ class AppController:
             return
         self._config_snapshot = snap
         log.info("setting.json изменён — применяю настройки")
+        self.apply_settings()
+        self._check_hotkeys()
+        self.notify(t("msg.settings_applied"))
+
+    def apply_settings(self) -> None:
+        """Применить текущие настройки ко всему приложению (без перезапуска)."""
         i18n.set_language(self.config.get("language"))
         self.theme = build_theme(self.config.get("appearance.theme"))
+        self.app.setPalette(build_palette(self.theme))
         self.switcher.apply_config(self.theme)
         if self.config.get("system.tray_icon"):
             self.tray.show()
         else:
             self.tray.hide()
-        self.register_hotkeys()
+        auto = bool(self.config.get("system.autostart"))
+        if auto != self._autostart:
+            if autostart.apply(auto):
+                self._autostart = auto
+            else:
+                self.notify(t("error.autostart"))
+        # Пока открыто окно настроек, глобальные клавиши сняты (чтобы их можно было записать)
+        if self.settings_dialog is None:
+            self.register_hotkeys()
+
+    def open_settings(self) -> None:
+        from .ui.settings import SettingsDialog
+        if self.settings_dialog is not None:
+            self.settings_dialog.raise_()
+            self.settings_dialog.activateWindow()
+            return
+        self.hotkeys.unregister_all()
+        dlg = SettingsDialog(self.config, self.switcher.favorites, self.switcher.excluded)
+        self.settings_dialog = dlg
+        self._settings_timer = QTimer(dlg)
+        self._settings_timer.setSingleShot(True)
+        self._settings_timer.setInterval(250)
+        self._settings_timer.timeout.connect(self._settings_apply)
+        dlg.changed.connect(self._settings_timer.start)
+        dlg.exit_requested.connect(self.quit)
+        dlg.finished.connect(self._settings_closed)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def _settings_apply(self) -> None:
+        self.save_config()
+        self.apply_settings()
+
+    def _settings_closed(self, _result: int) -> None:
+        if self._settings_timer.isActive():
+            self._settings_timer.stop()
+        self.settings_dialog = None
+        self._settings_apply()
         self._check_hotkeys()
-        self.notify(t("msg.settings_applied"))
 
     def save_config(self) -> None:
         """Сохранение настроек самой программой (без сообщения «настройки применены»)."""
@@ -132,6 +185,8 @@ class AppController:
         log.info("Команда от второй копии: %s", cmd)
         if cmd == "exit":
             self.quit()
+        elif cmd == "settings":
+            self.open_settings()
         else:
             self.switcher.open_menu()
 
@@ -175,6 +230,7 @@ def run(argv: list[str] | None = None) -> int:
     i18n.set_language(config.get("language"))
 
     app = QApplication(argv)
+    app.setStyle("Fusion")  # одинаковый вид окон и меню в светлой и тёмной теме
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
     app.setQuitOnLastWindowClosed(False)
@@ -187,7 +243,7 @@ def run(argv: list[str] | None = None) -> int:
         # Перезапуск: ждём, пока прежняя копия освободит место
         instance.wait_primary(10)
     elif not instance.is_primary():
-        cmd = "exit" if "--exit" in argv else "show"
+        cmd = "exit" if "--exit" in argv else ("settings" if "--settings" in argv else "show")
         instance.send(cmd)
         return 0
     if "--exit" in argv:
@@ -195,6 +251,8 @@ def run(argv: list[str] | None = None) -> int:
     instance.listen()
 
     controller = AppController(app, config, instance)
-    if "--show" in argv:
+    if "--settings" in argv:
+        QTimer.singleShot(100, controller.open_settings)
+    elif "--show" in argv:
         QTimer.singleShot(100, controller.switcher.open_menu)
     return app.exec()

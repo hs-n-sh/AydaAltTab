@@ -1,0 +1,50 @@
+<h2>Opening the menu</h2>
+<p>{hk:show} opens the menu. Pressing it again while the menu is open moves to the next row,
+{hk:show_back} to the previous one. The menu closes after switching, on Esc or on a click outside.</p>
+
+<h2>Navigation</h2>
+<table>
+<tr><td>↑ ↓</td><td>previous / next row</td></tr>
+<tr><td>← →</td><td>other column (when there are two)</td></tr>
+<tr><td>PgUp PgDn, Home End</td><td>page, start and end of the list (Home/End with an empty search)</td></tr>
+<tr><td>Tab, Shift+Tab</td><td>next / previous row, wrapping around</td></tr>
+<tr><td>Enter, double-click</td><td>switch to the window; start a program that is not running</td></tr>
+<tr><td>Esc</td><td>clear search → clear marks → close the menu (everything is restored)</td></tr>
+</table>
+<p>When the cursor rests on a row for half a second, that window is shown on top of the others
+without being activated. A minimized window is restored for that time.</p>
+
+<h2>Actions</h2>
+<table>
+<tr><td>{hk:info}</td><td>window details</td></tr>
+<tr><td>{hk:help}</td><td>this help</td></tr>
+<tr><td>{hk:sort}</td><td>sort order: taskbar → oldest first → newest first</td></tr>
+<tr><td>{hk:favorite}</td><td>add the program to favorites (yellow star) or remove it</td></tr>
+<tr><td>{hk:exclude}</td><td>exclude the program from the list (black star) or bring it back</td></tr>
+<tr><td>{hk:filter_favorites}</td><td>favorites only, including programs that are not running (at the bottom)</td></tr>
+<tr><td>{hk:filter_excluded}</td><td>excluded only</td></tr>
+<tr><td>{hk:close}</td><td>close the window (or all marked ones)</td></tr>
+<tr><td>{hk:close_all}</td><td>close all windows of this program</td></tr>
+<tr><td>{hk:kill}</td><td>terminate the process (or the processes of the marked rows)</td></tr>
+<tr><td>{hk:kill_all}</td><td>terminate all processes of this program</td></tr>
+<tr><td>{hk:mark}, Space, Ctrl+click</td><td>mark a row; with marks only closing and terminating work</td></tr>
+<tr><td>{hk:screenshots}</td><td>screenshots folder</td></tr>
+<tr><td>{hk:transparency}</td><td>translucent menu</td></tr>
+<tr><td>{hk:passthrough}</td><td>work in the window under the menu</td></tr>
+<tr><td>{hk:settings}</td><td>settings</td></tr>
+</table>
+<p>The icons above the search box can be clicked too. The middle mouse button closes a window.</p>
+
+<h2>Search</h2>
+<p>Just start typing: the list is filtered by window title and program name. With several words,
+all of them must match. <b>#1234</b> searches by process ID (PID).</p>
+
+<h2>Administrator rights</h2>
+<p>Windows of programs running as administrator cannot be closed or raised without rights.
+Choose “Restart as administrator” in the tray icon menu.</p>
+
+<h2>Files</h2>
+<p>Everything is stored next to the program: <b>setting.json</b> — settings (you can also edit it
+in a text editor, changes apply at once), <b>data</b> — favorites, excluded programs and program order,
+<b>logs</b> — the log. The program writes nothing to the system except autostart, if enabled.</p>
+<p>AydaAltTab {version} · <a href="https://github.com/hs-n-sh/AydaAltTab">github.com/hs-n-sh/AydaAltTab</a> · GPL-3.0</p>

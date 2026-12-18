@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QPalette
 
 
 @dataclass
@@ -68,3 +68,27 @@ def build_theme(mode: str) -> Theme:
     return Theme(False, QColor("#fbfbfb"), QColor("#c9ccd1"), QColor("#1f1f1f"),
                  QColor("#6b7075"), accent, sel, hov, QColor("#ffffff"), QColor("#c9ccd1"),
                  QColor("#7a7f85"), QColor("#e6b400"), QColor("#202020"), QColor("#d13438"))
+
+
+def build_palette(th: Theme) -> QPalette:
+    """Палитра для обычных окон (настройки, меню трея) в цветах темы."""
+    pal = QPalette()
+    R = QPalette.ColorRole
+    base = th.search_bg
+    pal.setColor(R.Window, th.bg)
+    pal.setColor(R.WindowText, th.text)
+    pal.setColor(R.Base, base)
+    pal.setColor(R.AlternateBase, th.bg)
+    pal.setColor(R.Text, th.text)
+    pal.setColor(R.Button, base)
+    pal.setColor(R.ButtonText, th.text)
+    pal.setColor(R.ToolTipBase, base)
+    pal.setColor(R.ToolTipText, th.text)
+    pal.setColor(R.Highlight, th.accent)
+    pal.setColor(R.HighlightedText, QColor("white"))
+    pal.setColor(R.PlaceholderText, th.text_dim)
+    pal.setColor(R.Link, th.accent)
+    pal.setColor(QPalette.ColorGroup.Disabled, R.Text, th.text_dim)
+    pal.setColor(QPalette.ColorGroup.Disabled, R.WindowText, th.text_dim)
+    pal.setColor(QPalette.ColorGroup.Disabled, R.ButtonText, th.text_dim)
+    return pal

@@ -42,6 +42,15 @@ def available_languages() -> list[str]:
         return ["en"]
 
 
+def language_name(code: str) -> str:
+    """Название языка из его файла (ключ _language)."""
+    try:
+        data = json.loads((paths.LANG_DIR / f"{code}.json").read_text(encoding="utf-8-sig"))
+        return str(data.get("_language") or code)
+    except (OSError, ValueError):
+        return code
+
+
 def set_language(code: str) -> None:
     global _strings, _fallback, current_lang
     if code in ("", "auto"):
