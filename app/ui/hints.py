@@ -63,6 +63,12 @@ class HintBar(QWidget):
         self._key_font.setPointSizeF(max(6.0, font.pointSizeF() * 0.85))
         self.setMouseTracking(True)
 
+    def set_font(self, font: QFont) -> None:
+        self.setFont(font)
+        self._key_font = QFont(font)
+        self._key_font.setPointSizeF(max(6.0, font.pointSizeF() * 0.85))
+        self.update()
+
     def set_hints(self, hints: list[Hint]) -> None:
         self.hints = hints
         self.update()

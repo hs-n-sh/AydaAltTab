@@ -52,6 +52,11 @@ SW_SHOW = 5
 SW_MINIMIZE = 6
 SW_SHOWNOACTIVATE = 4
 SW_SHOWMINNOACTIVE = 7
+SW_SHOWMAXIMIZED = 3
+WPF_RESTORETOMAXIMIZED = 0x0002
+WS_CAPTION = 0x00C00000
+MONITOR_DEFAULTTONEAREST = 2
+ASFW_ANY = 0xFFFFFFFF
 
 HWND_TOP = 0
 HWND_BOTTOM = 1
@@ -126,6 +131,23 @@ class SHFILEINFOW(ctypes.Structure):
                 ("szDisplayName", wt.WCHAR * 260), ("szTypeName", wt.WCHAR * 80)]
 
 
+class RECT(ctypes.Structure):
+    _fields_ = [("left", wt.LONG), ("top", wt.LONG), ("right", wt.LONG), ("bottom", wt.LONG)]
+
+    def tuple(self) -> tuple[int, int, int, int]:
+        return self.left, self.top, self.right, self.bottom
+
+
+class WINDOWPLACEMENT(ctypes.Structure):
+    _fields_ = [("length", wt.UINT), ("flags", wt.UINT), ("showCmd", wt.UINT),
+                ("ptMinPosition", wt.POINT), ("ptMaxPosition", wt.POINT),
+                ("rcNormalPosition", RECT)]
+
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", RECT), ("rcWork", RECT), ("dwFlags", wt.DWORD)]
+
+
 class MSG(ctypes.Structure):
     _fields_ = [("hwnd", wt.HWND), ("message", wt.UINT), ("wParam", wt.WPARAM),
                 ("lParam", wt.LPARAM), ("time", wt.DWORD), ("pt", wt.POINT)]
@@ -170,6 +192,11 @@ BringWindowToTop = _f(user32, "BringWindowToTop", wt.BOOL, wt.HWND)
 ShowWindow = _f(user32, "ShowWindow", wt.BOOL, wt.HWND, ctypes.c_int)
 SetWindowPos = _f(user32, "SetWindowPos", wt.BOOL, wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int,
                   ctypes.c_int, ctypes.c_int, wt.UINT)
+GetWindowRect = _f(user32, "GetWindowRect", wt.BOOL, wt.HWND, ctypes.POINTER(RECT))
+GetWindowPlacement = _f(user32, "GetWindowPlacement", wt.BOOL, wt.HWND, ctypes.POINTER(WINDOWPLACEMENT))
+SetWindowPlacement = _f(user32, "SetWindowPlacement", wt.BOOL, wt.HWND, ctypes.POINTER(WINDOWPLACEMENT))
+MonitorFromWindow = _f(user32, "MonitorFromWindow", wt.HMONITOR, wt.HWND, wt.DWORD)
+GetMonitorInfoW = _f(user32, "GetMonitorInfoW", wt.BOOL, wt.HMONITOR, ctypes.POINTER(MONITORINFO))
 AttachThreadInput = _f(user32, "AttachThreadInput", wt.BOOL, wt.DWORD, wt.DWORD, wt.BOOL)
 AllowSetForegroundWindow = _f(user32, "AllowSetForegroundWindow", wt.BOOL, wt.DWORD)
 keybd_event = _f(user32, "keybd_event", None, wt.BYTE, wt.BYTE, wt.DWORD, ULONG_PTR)

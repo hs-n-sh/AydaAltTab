@@ -8,10 +8,11 @@ from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QLineEdit, QVBoxLayout, QWidget
 
-from .. import winapi
+from .. import keys, winapi
 from ..config import Config
 from ..i18n import t
 from ..model import OrderTracker, filter_items, sort_items
+from ..preview import PreviewManager
 from ..theme import Theme
 from ..winapi.types import WindowInfo
 from .grid import WindowGrid
@@ -35,6 +36,7 @@ class Switcher(QWidget):
         self.prev_foreground = 0
         self._anchor_top: int | None = None
         self._switching = False
+        self._session = 0  # номер открытия меню (защита от запоздалых событий)
         self._icons: dict[int, QPixmap] = {}
         self._dpr = 1.0
 
@@ -46,6 +48,8 @@ class Switcher(QWidget):
         ap = config.get("appearance")
         self.ui_font = QFont(ap["font_family"], max(6, int(ap["font_size"])))
         icon_size = max(12, min(64, int(ap["icon_size"])))
+        self._local_keys: dict = {}
+        self.preview = PreviewManager(self._menu_hwnd, self)
 
         self.hints = HintBar(theme, self.ui_font, self)
         self.hints.clicked.connect(self._on_hint_clicked)
@@ -59,6 +63,7 @@ class Switcher(QWidget):
                                self._icon_for, self)
         self.grid.activated.connect(lambda _i: self.activate_current())
         self.grid.middleClicked.connect(self._close_index)
+        self.grid.currentChanged.connect(self._on_current_changed)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(MARGIN, MARGIN, MARGIN, MARGIN)
@@ -66,7 +71,26 @@ class Switcher(QWidget):
         lay.addWidget(self.hints)
         lay.addWidget(self.search)
         lay.addWidget(self.grid, 1)
-        self.apply_theme(theme)
+        self.apply_config(theme)
+
+    # --- настройки ---------------------------------------------------------
+    def apply_config(self, theme: Theme | None = None) -> None:
+        """Применяет настройки на лету (после правки setting.json)."""
+        ap = self.config.get("appearance")
+        bh = self.config.get("behavior")
+        self.ui_font = QFont(ap["font_family"], max(6, int(ap["font_size"])))
+        self.hints.set_font(self.ui_font)
+        self.search.setFont(self.ui_font)
+        self.grid.set_font(self.ui_font)
+        self.grid.icon_size = max(12, min(64, int(ap["icon_size"])))
+        self.grid.show_exe = bool(ap["show_exe"])
+        self.search.setPlaceholderText(t("search.placeholder"))
+        self._icons.clear()
+        self._local_keys = keys.build_local_map(self.config.get("hotkeys"))
+        self.preview.delay_ms = max(0, min(5000, int(bh["preview_delay_ms"])))
+        self.preview.skip_fullscreen = bool(bh["preview_skip_fullscreen"])
+        self.preview.restore_minimized = bool(bh["preview_restore_minimized"])
+        self.apply_theme(theme or self.theme)
 
     # --- оформление --------------------------------------------------------
     def apply_theme(self, theme: Theme) -> None:
@@ -132,6 +156,14 @@ class Switcher(QWidget):
         p.end()
         return pm
 
+    def _menu_hwnd(self) -> int:
+        return int(self.winId()) if self.isVisible() else 0
+
+    def _on_current_changed(self, index: int) -> None:
+        it = self.grid.current_item()
+        if self.isVisible() and it is not None:
+            self.preview.schedule(it.hwnd)
+
     # --- открытие / закрытие -----------------------------------------------
     def toggle_or_step(self, back: bool = False) -> None:
         """Горячая клавиша: открыть меню, а если уже открыто — следующая/предыдущая строка."""
@@ -141,7 +173,10 @@ class Switcher(QWidget):
         self.open_menu(back)
 
     def open_menu(self, back: bool = False) -> None:
+        self._session += 1
         self.prev_foreground = winapi.foreground_window()
+        # Текущее активное окно и так наверху — его не поднимаем
+        self.preview.begin(skip_hwnds={self.prev_foreground})
         screen = self._target_screen()
         self._dpr = screen.devicePixelRatio()
         self._icons.clear()
@@ -157,6 +192,7 @@ class Switcher(QWidget):
         self.raise_()
         self.activateWindow()
         self.search.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+        self._on_current_changed(self.grid.current)
         if winapi.IS_WINDOWS:
             hwnd = int(self.winId())
             winapi.set_round_corners(hwnd)
@@ -166,6 +202,7 @@ class Switcher(QWidget):
     def dismiss(self, restore_focus: bool) -> None:
         if not self.isVisible():
             return
+        self.preview.end_cancel()
         self.hide()
         if restore_focus and self.prev_foreground and winapi.is_window(self.prev_foreground):
             winapi.force_foreground(self.prev_foreground, restore=False)
@@ -176,13 +213,28 @@ class Switcher(QWidget):
             return
         self._switching = True
         try:
+            self.preview.end_commit(it.hwnd)
             # Пока меню активно, Windows разрешает нам передать фокус другому окну
             ok = winapi.force_foreground(it.hwnd, restore=True)
-            if not ok:
-                self.notify.emit(t("error.activate_failed", title=it.title))
             self.hide()
         finally:
             self._switching = False
+        # Некоторые программы «отбирают» фокус обратно — проверяем и повторяем один раз
+        QTimer.singleShot(150, lambda: self._verify_activation(it, ok))
+
+    def _verify_activation(self, it: WindowInfo, first_ok: bool) -> None:
+        if not winapi.is_window(it.hwnd) or winapi.foreground_window() == it.hwnd:
+            return
+        if winapi.force_foreground(it.hwnd, restore=True):
+            return
+        log.warning("Окно %s (%s) не активировано, первая попытка: %s", it.hwnd, it.exe_name, first_ok)
+        key = "error.activate_elevated" if it.access_denied else "error.activate_failed"
+        self.notify.emit(t(key, title=it.title))
+
+    def hideEvent(self, event):  # noqa: N802
+        # Страховка: при любом скрытии меню окна возвращаются на место
+        self.preview.end_cancel()
+        super().hideEvent(event)
 
     # --- данные ------------------------------------------------------------
     def reload(self, select_hwnd: int = 0) -> None:
@@ -332,13 +384,21 @@ class Switcher(QWidget):
         if key == K.Key_Tab:
             self.grid.move("next" if not mods & Qt.KeyboardModifier.ShiftModifier else "prev")
             return True
-        if K.Key_F1 <= key <= K.Key_F12:
-            self.notify.emit(t("msg.not_implemented"))
+        action = keys.lookup(self._local_keys, event)
+        if action:
+            self.run_action(action)
             return True
+        if K.Key_F1 <= key <= K.Key_F12:
+            return True  # свободные F-клавиши не должны попадать в поиск
         return False
 
-    def _on_hint_clicked(self, action: str) -> None:
+    def run_action(self, action: str) -> None:
+        """Действие из строки подсказок / клавиши. Реализуются по этапам M4–M9."""
+        log.debug("Действие %s", action)
         self.notify.emit(t("msg.not_implemented"))
+
+    def _on_hint_clicked(self, action: str) -> None:
+        self.run_action(action)
         self.search.setFocus()
 
     # --- фокус -------------------------------------------------------------
@@ -346,9 +406,10 @@ class Switcher(QWidget):
         if event.type() == QEvent.Type.ActivationChange and self.isVisible():
             if not self.isActiveWindow() and not self._switching \
                     and self.config.get("behavior.close_on_focus_loss"):
-                QTimer.singleShot(0, self._dismiss_if_inactive)
+                session = self._session
+                QTimer.singleShot(0, lambda: self._dismiss_if_inactive(session))
         super().changeEvent(event)
 
-    def _dismiss_if_inactive(self) -> None:
-        if self.isVisible() and not self.isActiveWindow():
+    def _dismiss_if_inactive(self, session: int) -> None:
+        if session == self._session and self.isVisible() and not self.isActiveWindow():
             self.dismiss(restore_focus=False)

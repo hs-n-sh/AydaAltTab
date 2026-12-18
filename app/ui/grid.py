@@ -51,6 +51,12 @@ class WindowGrid(QWidget):
         self.scroll.valueChanged.connect(self._on_scroll)
         self.scroll.hide()
 
+    def set_font(self, font: QFont) -> None:
+        self.setFont(font)
+        self._small = QFont(font)
+        self._small.setPointSizeF(max(6.0, font.pointSizeF() * 0.9))
+        self.update()
+
     # --- размеры -----------------------------------------------------------
     @property
     def row_h(self) -> int:

@@ -70,6 +70,10 @@ DEFAULTS: dict[str, Any] = {
     "behavior": {
         # Задержка показа окна под курсором, мс (0 = выкл.)
         "preview_delay_ms": 500,
+        # Не поднимать окна во весь экран (игры, видео)
+        "preview_skip_fullscreen": True,
+        # Разворачивать свёрнутые окна для показа (и сворачивать обратно)
+        "preview_restore_minimized": True,
         "close_on_focus_loss": True,
         # cursor | active | primary — на каком экране показывать меню
         "screen": "cursor",

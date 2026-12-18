@@ -51,7 +51,7 @@ def set_language(code: str) -> None:
     _strings = _fallback if code == "en" else _load(code)
 
 
-def t(key: str, **kwargs) -> str:
+def t(key: str, /, **kwargs) -> str:
     s = _strings.get(key) or _fallback.get(key) or key
     if kwargs:
         try:

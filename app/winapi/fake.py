@@ -64,6 +64,8 @@ def window_icon(hwnd: int, exe_path: str, size: int) -> QImage:
 
 
 def foreground_window() -> int:
+    if not _windows:
+        enumerate_windows()
     return _fg
 
 
@@ -84,3 +86,68 @@ def close_window(hwnd: int) -> bool:
 
 def set_round_corners(hwnd: int) -> None:
     pass
+
+
+# --- превью (для проверки логики без Windows) ---------------------------------
+# Журнал вызовов: тесты смотрят, что и в каком порядке делалось с окнами
+calls: list[tuple] = []
+_topmost: set[int] = set()
+
+
+def zorder_snapshot() -> list[int]:
+    if not _windows:
+        enumerate_windows()
+    return [w.hwnd for w in sorted(_windows, key=lambda w: w.zorder)]
+
+
+def is_topmost(hwnd: int) -> bool:
+    return hwnd in _topmost
+
+
+def is_minimized(hwnd: int) -> bool:
+    return any(w.hwnd == hwnd and w.minimized for w in _windows)
+
+
+def is_hung(hwnd: int) -> bool:
+    return False
+
+
+def is_fullscreen(hwnd: int) -> bool:
+    return False
+
+
+def set_topmost(hwnd: int, on: bool) -> bool:
+    calls.append(("topmost", hwnd, on))
+    (_topmost.add if on else _topmost.discard)(hwnd)
+    return True
+
+
+def place_below(hwnd: int, above: int) -> bool:
+    calls.append(("below", hwnd, above))
+    return True
+
+
+def get_placement(hwnd: int):
+    return {"hwnd": hwnd, "max": hwnd % 2 == 0}
+
+
+def show_no_activate(hwnd: int) -> None:
+    calls.append(("show", hwnd))
+    for w in _windows:
+        if w.hwnd == hwnd:
+            w.minimized = False
+
+
+def restore_minimized(hwnd: int, placement) -> None:
+    calls.append(("minimize", hwnd))
+    for w in _windows:
+        if w.hwnd == hwnd:
+            w.minimized = True
+
+
+def was_maximized(placement) -> bool:
+    return bool(placement and placement.get("max"))
+
+
+def maximize(hwnd: int) -> None:
+    calls.append(("maximize", hwnd))

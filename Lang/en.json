@@ -29,5 +29,11 @@
   "hint.settings": "Settings",
   "msg.not_implemented": "This feature will come in a later version",
   "error.hotkey_busy": "Shortcut {key} is already taken by another program. Change it in setting.json",
-  "error.activate_failed": "Could not switch to the window “{title}”"
+  "error.activate_failed": "Could not switch to the window “{title}”",
+  "error.activate_elevated": "The window “{title}” runs as administrator — run AydaAltTab as administrator to switch to it",
+  "error.hotkey_conflict": "Shortcut problem in setting.json: {details}",
+  "error.settings_invalid": "setting.json has an error — changes were not applied (see the log)",
+  "msg.settings_applied": "Settings applied",
+  "error.hotkey_unparsed": "{action}: “{key}” is not recognized",
+  "error.hotkey_duplicate": "“{key}” is assigned to both {first} and {second}"
 }
