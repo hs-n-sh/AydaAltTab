@@ -40,6 +40,9 @@ class SingleInstance(QObject):
             import ctypes
             self._mutex = w.CreateMutexW(None, False, "Local\\" + self.name)
             if ctypes.get_last_error() == w.ERROR_ALREADY_EXISTS:
+                # Не держим чужой мьютекс: иначе работающая копия не сможет уступить место
+                w.CloseHandle(self._mutex)
+                self._mutex = None
                 return False
             return True
         # Не Windows (разработка): проверяем, отвечает ли сервер
@@ -48,6 +51,27 @@ class SingleInstance(QObject):
         alive = sock.waitForConnected(200)
         sock.abort()
         return not alive
+
+    def wait_primary(self, seconds: float) -> bool:
+        """Ждём, пока прежняя копия завершится (перезапуск от администратора)."""
+        import time
+        deadline = time.monotonic() + seconds
+        while True:
+            if self.is_primary():
+                return True
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.1)
+
+    def release(self) -> None:
+        """Освободить мьютекс и канал команд (перед перезапуском)."""
+        if self._server is not None:
+            self._server.close()
+            self._server = None
+        if self._mutex and sys.platform == "win32":
+            from .winapi import _api as w
+            w.CloseHandle(self._mutex)
+        self._mutex = None
 
     def send(self, cmd: str) -> bool:
         sock = QLocalSocket()

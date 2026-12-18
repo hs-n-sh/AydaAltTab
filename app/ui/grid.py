@@ -21,6 +21,8 @@ class WindowGrid(QWidget):
     activated = Signal(int)        # двойной клик по строке
     currentChanged = Signal(int)
     middleClicked = Signal(int)
+    markToggled = Signal(int)      # Ctrl+клик по строке
+    contextRequested = Signal(int, QPoint)  # правая кнопка: строка и точка на экране
 
     GAP = 8          # между столбцами
     PAD_X = 8        # внутренний отступ строки
@@ -44,6 +46,11 @@ class WindowGrid(QWidget):
         # Функция «звезда строки»: 'fav' | 'excl' | None
         self.mark_provider: Callable[[WindowInfo], str | None] = lambda _it: None
         self._star_slot = False
+        # Отмеченные строки (множественный выбор): функция «отмечена ли строка»
+        self.checked_provider: Callable[[WindowInfo], bool] = lambda _it: False
+        # Число окон той же программы (для отметки-счётчика)
+        self.count_provider: Callable[[WindowInfo], int] = lambda _it: 1
+        self.check_slot = False
         self.setFont(font)
         self._small = QFont(font)
         self._small.setPointSizeF(max(6.0, font.pointSizeF() * 0.9))
@@ -242,6 +249,20 @@ class WindowGrid(QWidget):
         x = r.left() + self.PAD_X
         right = r.right() - self.PAD_X
         not_running = bool(it.extra.get("not_running"))
+        # Галочка множественного выбора
+        if self.check_slot:
+            if self.checked_provider(it):
+                box = QRectF(x, r.center().y() - 7 + 1, 14, 14)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(th.accent)
+                p.drawRoundedRect(box, 3, 3)
+                pen = QPen(QColor("white"))
+                pen.setWidthF(2.0)
+                p.setPen(pen)
+                p.drawPolyline([QPointF(box.left() + 3, box.center().y()),
+                                QPointF(box.left() + 6, box.bottom() - 3.5),
+                                QPointF(box.right() - 3, box.top() + 3.5)])
+            x += 14 + 6
         if not_running:
             p.setOpacity(0.5)
         # Звезда: жёлтая — избранное, чёрная — исключённое
@@ -270,33 +291,118 @@ class WindowGrid(QWidget):
             p.setPen(th.text_dim)
             p.drawText(QRect(right - ew, r.top(), ew, r.height()), Qt.AlignmentFlag.AlignVCenter, exe)
             right -= ew + 10
-        # Отметка «не запущено» / «свёрнуто»
+        # Отметки справа налево: число окон, монитор, «не отвечает», щит, свёрнуто / не запущено
+        right = self._paint_badges(p, r, it, right, not_running)
+        # Заголовок
+        fm = QFontMetrics(self.font())
+        title = it.title or t("row.untitled")
+        avail = max(0, right - x)
+        shown = fm.elidedText(title, Qt.TextElideMode.ElideRight, avail)
+        p.setFont(self.font())
+        hl = it.extra.get("hl") if it.title else None
+        if not hl:
+            p.setPen(th.text if it.title else th.text_dim)
+            p.drawText(QRect(x, r.top(), avail, r.height()), Qt.AlignmentFlag.AlignVCenter, shown)
+        else:
+            self._paint_highlighted(p, QRect(x, r.top(), avail, r.height()), shown, hl, fm)
+        p.setOpacity(1.0)
+
+    def _paint_highlighted(self, p: QPainter, rect: QRect, text: str, hl: set, fm: QFontMetrics) -> None:
+        """Заголовок с подсветкой совпавших букв (цвет акцента + подчёркивание)."""
+        th = self.theme
+        under = QFont(self.font())
+        under.setUnderline(True)
+        x = rect.left()
+        # Разбиваем на отрезки с одинаковым признаком подсветки
+        runs, cur, flag = [], "", None
+        for i, ch in enumerate(text):
+            f = i in hl and not (ch == "…" and i == len(text) - 1)
+            if flag is None or f == flag:
+                cur += ch
+            else:
+                runs.append((cur, flag))
+                cur = ch
+            flag = f
+        if cur:
+            runs.append((cur, bool(flag)))
+        for run, on in runs:
+            p.setFont(under if on else self.font())
+            p.setPen(th.accent if on else th.text)
+            wdt = QFontMetrics(p.font()).horizontalAdvance(run)
+            p.drawText(QRect(x, rect.top(), wdt + 2, rect.height()), Qt.AlignmentFlag.AlignVCenter, run)
+            x += wdt
+            if x > rect.right():
+                break
+        p.setFont(self.font())
+
+    def _paint_badges(self, p: QPainter, r: QRect, it: WindowInfo, right: int, not_running: bool) -> int:
+        th = self.theme
+        fm_s = QFontMetrics(self._small)
+        cy = r.center().y() + 1
+        p.setFont(self._small)
+
+        def text_badge(text: str, color: QColor, boxed: bool) -> None:
+            nonlocal right
+            tw = fm_s.horizontalAdvance(text)
+            bw = tw + (8 if boxed else 0)
+            box = QRect(right - bw, cy - fm_s.height() // 2 - 1, bw, fm_s.height() + 2)
+            if boxed:
+                pen = QPen(color)
+                pen.setWidthF(1.0)
+                p.setPen(pen)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(box, 4, 4)
+            p.setPen(color)
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+            right -= bw + 6
+
         if not_running:
-            fm_s = QFontMetrics(self._small)
-            label = t("row.not_running")
-            lw = fm_s.horizontalAdvance(label)
-            p.setFont(self._small)
-            p.setPen(th.text_dim)
-            p.drawText(QRect(right - lw, r.top(), lw, r.height()), Qt.AlignmentFlag.AlignVCenter, label)
-            right -= lw + 10
-        elif it.minimized:
-            bw = 12
-            by = r.center().y()
+            text_badge(t("row.not_running"), th.text_dim, False)
+            return right - 4
+        count = self.count_provider(it)
+        if count > 1:
+            text_badge(f"×{count}", th.badge, False)
+        if it.extra.get("monitors", 1) > 1 and it.extra.get("monitor"):
+            text_badge(str(it.extra["monitor"]), th.badge, True)
+        if it.extra.get("hung"):
+            text_badge("!", th.danger, True)
+        if it.extra.get("elevated"):
+            self._paint_shield(p, QRectF(right - 12, cy - 7, 12, 14))
+            right -= 12 + 6
+        if it.minimized:
+            bw, by = 12, cy - 1
             pen = QPen(th.badge)
             pen.setWidthF(1.5)
             p.setPen(pen)
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(QRect(right - bw, by - 6, bw, 12), 2, 2)
             p.drawLine(right - bw + 3, by + 3, right - 3, by + 3)
-            right -= bw + 8
-        # Заголовок
-        fm = QFontMetrics(self.font())
-        title = it.title or t("row.untitled")
-        title = fm.elidedText(title, Qt.TextElideMode.ElideRight, max(0, right - x))
-        p.setFont(self.font())
-        p.setPen(th.text if it.title else th.text_dim)
-        p.drawText(QRect(x, r.top(), max(0, right - x), r.height()), Qt.AlignmentFlag.AlignVCenter, title)
-        p.setOpacity(1.0)
+            right -= bw + 6
+        return right - 4
+
+    def _paint_shield(self, p: QPainter, rc: QRectF) -> None:
+        """Щит «запущено от администратора»."""
+        path = QPainterPath()
+        path.moveTo(rc.center().x(), rc.top())
+        path.lineTo(rc.right(), rc.top() + rc.height() * 0.22)
+        path.cubicTo(rc.right(), rc.top() + rc.height() * 0.7, rc.center().x() + 2, rc.bottom() - 1,
+                     rc.center().x(), rc.bottom())
+        path.cubicTo(rc.center().x() - 2, rc.bottom() - 1, rc.left(), rc.top() + rc.height() * 0.7,
+                     rc.left(), rc.top() + rc.height() * 0.22)
+        path.closeSubpath()
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#e8a317"))
+        p.drawPath(path)
+        p.setBrush(QColor("#2f6fd6"))
+        half = QPainterPath()
+        half.addRect(QRectF(rc.center().x(), rc.top(), rc.width() / 2, rc.height() / 2))
+        p.drawPath(path.intersected(half))
+        half2 = QPainterPath()
+        half2.addRect(QRectF(rc.left(), rc.center().y(), rc.width() / 2, rc.height() / 2))
+        p.drawPath(path.intersected(half2))
+        p.restore()
 
     # --- мышь --------------------------------------------------------------
     def mouseMoveEvent(self, e):  # noqa: N802
@@ -306,12 +412,7 @@ class WindowGrid(QWidget):
             self.update()
             if i >= 0:
                 it = self.items[i]
-                if it.extra.get("not_running"):
-                    tip = f"{it.title}\n{it.exe_path}\n{t('row.not_running')}"
-                else:
-                    state = t("row.minimized") if it.minimized else ""
-                    tip = f"{it.title}\n{it.exe_path or it.exe_name}\nPID {it.pid}" + (f"\n{state}" if state else "")
-                QToolTip.showText(e.globalPosition().toPoint(), tip, self)
+                QToolTip.showText(e.globalPosition().toPoint(), describe(it, count=self.count_provider(it)), self)
             else:
                 QToolTip.hideText()
 
@@ -325,6 +426,11 @@ class WindowGrid(QWidget):
             return
         if e.button() == Qt.MouseButton.LeftButton:
             self.set_current(i)
+            if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.markToggled.emit(i)
+        elif e.button() == Qt.MouseButton.RightButton:
+            self.set_current(i)
+            self.contextRequested.emit(i, e.globalPosition().toPoint())
         elif e.button() == Qt.MouseButton.MiddleButton:
             self.middleClicked.emit(i)
 
@@ -367,3 +473,28 @@ def paint_star(p: QPainter, rect: QRectF, fill: QColor, outline: QColor) -> None
         p.setPen(Qt.PenStyle.NoPen)
     p.drawPath(path)
     p.restore()
+
+
+def describe(it: WindowInfo, rich: bool = False, count: int = 1) -> str:
+    """Сведения об окне: для всплывающей подсказки и F1."""
+    if it.extra.get("not_running"):
+        lines = [it.title, it.exe_path, t("row.not_running")]
+    else:
+        state = []
+        if it.minimized:
+            state.append(t("row.minimized"))
+        if it.extra.get("hung"):
+            state.append(t("row.hung"))
+        if it.extra.get("elevated"):
+            state.append(t("row.elevated"))
+        lines = [it.title or t("row.untitled"), it.exe_path or it.exe_name,
+                 f"PID {it.pid}" + (f" · {t('row.monitor', n=it.extra['monitor'])}"
+                                    if it.extra.get("monitor") else "")]
+        lines.append(", ".join(state) if state else t("row.normal"))
+        if count > 1:
+            lines.append(t("row.windows", n=count))
+    if not rich:
+        return "\n".join(lines)
+    import html
+    head, *rest = [html.escape(x) for x in lines]
+    return f"<b>{head}</b><br>" + "<br>".join(rest)

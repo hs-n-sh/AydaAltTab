@@ -87,6 +87,8 @@ DEFAULTS: dict[str, Any] = {
         "confirm_group": True,
         "replace_alt_tab": False,
     },
+    # Правила исключений (см. app/rules.py)
+    "exclusion_rules": [],
     "system": {
         "tray_icon": True,
         "autostart": False,

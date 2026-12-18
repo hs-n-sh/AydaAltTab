@@ -113,6 +113,8 @@ def enumerate_windows(show_minimized: bool = True, show_untitled: bool = False) 
     w.EnumWindows(cb, 0)
 
     proc_cache: dict[int, tuple[str, int, bool]] = {}
+    elevated_cache: dict[int, bool] = {}
+    mons = monitors()
     result: list[WindowInfo] = []
     for z, hwnd in enumerate(hwnds):
         try:
@@ -139,6 +141,12 @@ def enumerate_windows(show_minimized: bool = True, show_untitled: bool = False) 
                     extra["host_pid"] = pid
                     pid = real
                     path, created, denied = proc_cache[real]
+            if pid not in elevated_cache:
+                elevated_cache[pid] = denied or is_elevated(pid)
+            extra["elevated"] = elevated_cache[pid]
+            extra["hung"] = bool(w.IsHungAppWindow(hwnd))
+            extra["monitor"] = monitor_index(hwnd, mons)
+            extra["monitors"] = len(mons)
             result.append(WindowInfo(hwnd=hwnd, title=_text(hwnd), class_name=cls, pid=pid,
                                      exe_path=path, create_time=created, minimized=minimized,
                                      zorder=z, access_denied=denied, extra=extra))
@@ -335,3 +343,238 @@ def launch(exe_path: str, aumid: str = "", args: str = "") -> bool:
     if not ok:
         log.warning("Не удалось запустить %s (%s): код %s", exe_path, aumid, r)
     return ok
+
+
+# --- закрытие и завершение процессов (этап M5) --------------------------------
+def list_processes() -> list[tuple[int, int, str]]:
+    """Все процессы: (pid, pid родителя, имя exe)."""
+    snap = w.CreateToolhelp32Snapshot(w.TH32CS_SNAPPROCESS, 0)
+    if not snap or snap == w.INVALID_HANDLE_VALUE:
+        return []
+    result = []
+    try:
+        pe = w.PROCESSENTRY32W()
+        pe.dwSize = ctypes.sizeof(pe)
+        ok = w.Process32FirstW(snap, ctypes.byref(pe))
+        while ok:
+            result.append((pe.th32ProcessID, pe.th32ParentProcessID, pe.szExeFile))
+            ok = w.Process32NextW(snap, ctypes.byref(pe))
+    finally:
+        w.CloseHandle(snap)
+    return result
+
+
+def processes_by_path(exe_path: str) -> list[int]:
+    """PID всех процессов, запущенных из того же exe (сравнение полного пути)."""
+    import ntpath
+    if not exe_path:
+        return []
+    name = ntpath.basename(exe_path).lower()
+    target = exe_path.lower()
+    pids = []
+    for pid, _ppid, exe in list_processes():
+        if exe.lower() != name:
+            continue
+        path, _created, _denied = process_info(pid)
+        # Путь недоступен (нет прав) — считаем по имени, пользователь увидит список в подтверждении
+        if not path or path.lower() == target:
+            pids.append(pid)
+    return pids
+
+
+def kill_process(pid: int) -> str:
+    """Принудительно завершить процесс. Результат: ok | denied | gone | error."""
+    h = w.OpenProcess(w.PROCESS_TERMINATE, False, pid)
+    if not h:
+        err = ctypes.get_last_error()
+        if err == w.ERROR_ACCESS_DENIED:
+            return "denied"
+        return "gone" if err == 87 else "error"  # 87 — неверный параметр: процесса уже нет
+    try:
+        if w.TerminateProcess(h, 1):
+            return "ok"
+        return "denied" if ctypes.get_last_error() == w.ERROR_ACCESS_DENIED else "error"
+    finally:
+        w.CloseHandle(h)
+
+
+def is_admin() -> bool:
+    try:
+        return bool(w.IsUserAnAdmin())
+    except OSError:
+        return False
+
+
+def relaunch_as_admin(exe: str, params: str, cwd: str) -> bool:
+    """Запуск копии с запросом прав администратора (окно UAC). False — отказ или ошибка."""
+    r = w.ShellExecuteW(None, "runas", exe, params, cwd, w.SW_SHOW)
+    return (r or 0) > 32
+
+
+# --- отметки в строке, действия контекстного меню (этап M7) -------------------
+def is_elevated(pid: int) -> bool:
+    """Процесс запущен от администратора (или недоступен нам по правам)."""
+    h = w.OpenProcess(w.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return ctypes.get_last_error() == w.ERROR_ACCESS_DENIED
+    try:
+        tok = w.HANDLE()
+        if not w.OpenProcessToken(h, w.TOKEN_QUERY, ctypes.byref(tok)):
+            return ctypes.get_last_error() == w.ERROR_ACCESS_DENIED
+        try:
+            val = wt.DWORD(0)
+            size = wt.DWORD(0)
+            if w.GetTokenInformation(tok, w.TOKEN_ELEVATION_CLASS, ctypes.byref(val),
+                                     ctypes.sizeof(val), ctypes.byref(size)):
+                return bool(val.value)
+            return False
+        finally:
+            w.CloseHandle(tok)
+    finally:
+        w.CloseHandle(h)
+
+
+def monitors() -> list[tuple[int, tuple[int, int, int, int]]]:
+    """Мониторы по порядку Windows: (HMONITOR, рабочая область)."""
+    result = []
+
+    @w.MONITORENUMPROC
+    def cb(hmon, _hdc, _rc, _lp):
+        mi = w.MONITORINFO()
+        mi.cbSize = ctypes.sizeof(mi)
+        if w.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            result.append((hmon, mi.rcWork.tuple()))
+        return True
+
+    w.EnumDisplayMonitors(None, None, cb, 0)
+    return result
+
+
+def monitor_index(hwnd: int, mons=None) -> int:
+    """Номер монитора окна (1, 2, …), 0 — неизвестно."""
+    mons = mons if mons is not None else monitors()
+    hmon = w.MonitorFromWindow(hwnd, w.MONITOR_DEFAULTTONEAREST)
+    for i, (h, _rc) in enumerate(mons):
+        if h == hmon:
+            return i + 1
+    return 0
+
+
+def window_rect(hwnd: int) -> tuple[int, int, int, int]:
+    rc = w.RECT()
+    w.GetWindowRect(hwnd, ctypes.byref(rc))
+    return rc.tuple()
+
+
+def minimize(hwnd: int) -> None:
+    w.ShowWindow(hwnd, w.SW_MINIMIZE)
+
+
+def toggle_maximize(hwnd: int) -> None:
+    w.ShowWindow(hwnd, w.SW_RESTORE if w.IsZoomed(hwnd) or w.IsIconic(hwnd) else w.SW_MAXIMIZE)
+
+
+def _move(hwnd: int, x: int, y: int, cx: int, cy: int) -> None:
+    w.SetWindowPos(hwnd, None, x, y, cx, cy, w.SWP_NOACTIVATE | 0x0004)  # SWP_NOZORDER
+
+
+def center_window(hwnd: int) -> None:
+    """По центру рабочей области своего монитора."""
+    if w.IsZoomed(hwnd) or w.IsIconic(hwnd):
+        w.ShowWindow(hwnd, w.SW_RESTORE)
+    l, t, r, b = window_rect(hwnd)
+    mon = monitor_index(hwnd)
+    mons = monitors()
+    if not mon:
+        return
+    wl, wtop, wr, wb = mons[mon - 1][1]
+    cx, cy = r - l, b - t
+    _move(hwnd, wl + (wr - wl - cx) // 2, wtop + (wb - wtop - cy) // 2, cx, cy)
+
+
+def move_to_next_monitor(hwnd: int) -> bool:
+    """Перенести окно на следующий монитор, сохранив положение относительно рабочей области."""
+    mons = monitors()
+    if len(mons) < 2:
+        return False
+    cur = monitor_index(hwnd, mons) or 1
+    src = mons[cur - 1][1]
+    dst = mons[cur % len(mons)][1]
+    maximized = bool(w.IsZoomed(hwnd))
+    if maximized or w.IsIconic(hwnd):
+        w.ShowWindow(hwnd, w.SW_RESTORE)
+    l, t, r, b = window_rect(hwnd)
+    cx, cy = min(r - l, dst[2] - dst[0]), min(b - t, dst[3] - dst[1])
+    x = dst[0] + (l - src[0])
+    y = dst[1] + (t - src[1])
+    x = max(dst[0], min(x, dst[2] - cx))
+    y = max(dst[1], min(y, dst[3] - cy))
+    _move(hwnd, x, y, cx, cy)
+    if maximized:
+        w.ShowWindow(hwnd, w.SW_MAXIMIZE)
+    return True
+
+
+def open_folder_of(path: str) -> bool:
+    """Открыть папку в Проводнике с выделенным файлом."""
+    r = w.ShellExecuteW(None, "open", "explorer.exe", f'/select,"{path}"', None, w.SW_SHOW)
+    return (r or 0) > 32
+
+
+def file_properties(path: str) -> bool:
+    """Окно «Свойства» файла."""
+    info = w.SHELLEXECUTEINFOW()
+    info.cbSize = ctypes.sizeof(info)
+    info.fMask = w.SEE_MASK_INVOKEIDLIST
+    info.lpVerb = "properties"
+    info.lpFile = path
+    info.nShow = w.SW_SHOW
+    return bool(w.ShellExecuteExW(ctypes.byref(info)))
+
+
+def capture_window(hwnd: int):
+    """Снимок окна (PrintWindow) -> QImage или None. Окно не должно быть свёрнуто."""
+    from PySide6.QtGui import QImage
+    if w.IsIconic(hwnd):
+        return None
+    rc = w.RECT()
+    w.GetWindowRect(hwnd, ctypes.byref(rc))
+    # Видимые границы без невидимой тени (Windows 10/11)
+    frame = w.RECT()
+    if w.DwmGetWindowAttribute(hwnd, w.DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(frame),
+                               ctypes.sizeof(frame)) != 0:
+        frame = rc
+    width, height = rc.right - rc.left, rc.bottom - rc.top
+    if width <= 0 or height <= 0:
+        return None
+    screen_dc = w.GetDC(None)
+    mem_dc = w.CreateCompatibleDC(screen_dc)
+    bmp = w.CreateCompatibleBitmap(screen_dc, width, height)
+    old = w.SelectObject(mem_dc, bmp)
+    try:
+        if not w.PrintWindow(hwnd, mem_dc, w.PW_RENDERFULLCONTENT):
+            return None
+        w.SelectObject(mem_dc, old)
+        old = None
+        bmi = w.BITMAPINFO()
+        h = bmi.bmiHeader
+        h.biSize = ctypes.sizeof(w.BITMAPINFOHEADER)
+        h.biWidth, h.biHeight, h.biPlanes, h.biBitCount = width, -height, 1, 32
+        buf = (ctypes.c_ubyte * (width * height * 4))()
+        if not w.GetDIBits(screen_dc, bmp, 0, height, buf, ctypes.byref(bmi), w.DIB_RGB_COLORS):
+            return None
+        data = bytearray(buf)
+        data[3::4] = b"\xff" * (width * height)  # PrintWindow не заполняет альфа-канал
+        img = QImage(bytes(data), width, height, width * 4, QImage.Format.Format_ARGB32).copy()
+        # Обрезаем тень окна
+        cx, cy = frame.left - rc.left, frame.top - rc.top
+        cw, ch = frame.right - frame.left, frame.bottom - frame.top
+        if 0 <= cx < width and 0 <= cy < height and cw > 0 and ch > 0:
+            img = img.copy(cx, cy, min(cw, width - cx), min(ch, height - cy))
+        return img
+    finally:
+        if old is not None:
+            w.SelectObject(mem_dc, old)
+        w.DeleteObject(bmp)
+        w.DeleteDC(mem_dc)
+        w.ReleaseDC(None, screen_dc)

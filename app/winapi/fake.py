@@ -41,7 +41,7 @@ def _init(count: int) -> None:
 def enumerate_windows(show_minimized: bool = True, show_untitled: bool = False) -> list[WindowInfo]:
     if not _windows:
         _init(int(os.environ.get("AYDA_FAKE_WINDOWS", "12")))
-    return [w for w in _windows if show_minimized or not w.minimized]
+    return _decorate([w for w in _windows if show_minimized or not w.minimized])
 
 
 def window_icon(hwnd: int, exe_path: str, size: int) -> QImage:
@@ -168,3 +168,93 @@ def launch(exe_path: str, aumid: str = "", args: str = "") -> bool:
 
 def app_icon(exe_path: str, size: int) -> QImage:
     return window_icon(0, exe_path, size)
+
+
+# --- закрытие и завершение -------------------------------------------------------
+killed: list[int] = []
+
+
+def list_processes() -> list[tuple[int, int, str]]:
+    import ntpath
+    seen = {}
+    for w in _windows:
+        seen.setdefault(w.pid, (w.pid, 1, ntpath.basename(w.exe_path)))
+    return list(seen.values())
+
+
+def processes_by_path(exe_path: str) -> list[int]:
+    return sorted({w.pid for w in _windows if w.exe_path.lower() == exe_path.lower()})
+
+
+def kill_process(pid: int) -> str:
+    if pid == 4006:  # имитация процесса, запущенного от администратора
+        return "denied"
+    killed.append(pid)
+    _windows[:] = [w for w in _windows if w.pid != pid]
+    return "ok"
+
+
+def is_admin() -> bool:
+    return False
+
+
+def relaunch_as_admin(exe: str, params: str, cwd: str) -> bool:
+    calls.append(("runas", exe, params))
+    return True
+
+
+# --- M7: отметки и действия контекстного меню ----------------------------------
+def is_elevated(pid: int) -> bool:
+    return pid == 4006
+
+
+def monitors() -> list:
+    return [(1, (0, 0, 1920, 1040)), (2, (1920, 0, 3840, 1040))]
+
+
+def monitor_index(hwnd: int, mons=None) -> int:
+    return 2 if hwnd % 4 == 1 else 1
+
+
+def minimize(hwnd: int) -> None:
+    calls.append(("minimize_cmd", hwnd))
+
+
+def toggle_maximize(hwnd: int) -> None:
+    calls.append(("toggle_max", hwnd))
+
+
+def center_window(hwnd: int) -> None:
+    calls.append(("center", hwnd))
+
+
+def move_to_next_monitor(hwnd: int) -> bool:
+    calls.append(("next_monitor", hwnd))
+    return True
+
+
+def open_folder_of(path: str) -> bool:
+    calls.append(("open_folder", path))
+    return True
+
+
+def file_properties(path: str) -> bool:
+    calls.append(("properties", path))
+    return True
+
+
+def capture_window(hwnd: int):
+    if is_minimized(hwnd):
+        return None
+    img = QImage(320, 200, QImage.Format.Format_ARGB32)
+    img.fill(QColor("#3a6ea5"))
+    return img
+
+
+def _decorate(items):
+    for w in items:
+        w.extra.setdefault("elevated", w.pid == 4006)
+        w.extra.setdefault("hung", w.hwnd % 9 == 4)
+        w.extra.setdefault("monitor", monitor_index(w.hwnd))
+        w.extra.setdefault("monitors", 2)
+    return items

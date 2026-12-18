@@ -13,8 +13,9 @@ class Tray(QObject):
     show_requested = Signal()
     settings_requested = Signal()
     exit_requested = Signal()
+    admin_requested = Signal()
 
-    def __init__(self, icon: QIcon, parent=None):
+    def __init__(self, icon: QIcon, parent=None, show_admin: bool = False):
         super().__init__(parent)
         self.icon = QSystemTrayIcon(icon, self)
         self.icon.setToolTip(t("tray.tooltip"))
@@ -27,6 +28,10 @@ class Tray(QObject):
         a_exit.triggered.connect(self.exit_requested)
         self.menu.addAction(a_show)
         self.menu.addAction(a_settings)
+        if show_admin:
+            a_admin = QAction(t("tray.run_as_admin"), self.menu)
+            a_admin.triggered.connect(self.admin_requested)
+            self.menu.addAction(a_admin)
         self.menu.addSeparator()
         self.menu.addAction(a_exit)
         self.icon.setContextMenu(self.menu)

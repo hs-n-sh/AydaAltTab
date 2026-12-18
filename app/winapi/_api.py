@@ -15,6 +15,7 @@ gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
 ntdll = ctypes.WinDLL("ntdll")
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 
 IS_64 = ctypes.sizeof(ctypes.c_void_p) == 8
 LRESULT = ctypes.c_ssize_t
@@ -58,6 +59,13 @@ WPF_RESTORETOMAXIMIZED = 0x0002
 WS_CAPTION = 0x00C00000
 MONITOR_DEFAULTTONEAREST = 2
 ASFW_ANY = 0xFFFFFFFF
+SW_MAXIMIZE = 3
+TOKEN_QUERY = 0x0008
+TOKEN_ELEVATION_CLASS = 20
+SEE_MASK_INVOKEIDLIST = 0x0000000C
+PW_RENDERFULLCONTENT = 0x00000002
+DWMWA_EXTENDED_FRAME_BOUNDS = 9
+SRCCOPY = 0x00CC0020
 
 HWND_TOP = 0
 HWND_BOTTOM = 1
@@ -75,6 +83,8 @@ KEYEVENTF_KEYUP = 0x0002
 
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 PROCESS_TERMINATE = 0x0001
+TH32CS_SNAPPROCESS = 0x00000002
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 ERROR_ACCESS_DENIED = 5
 ERROR_ALREADY_EXISTS = 183
 
@@ -149,6 +159,24 @@ class MONITORINFO(ctypes.Structure):
     _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", RECT), ("rcWork", RECT), ("dwFlags", wt.DWORD)]
 
 
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [("dwSize", wt.DWORD), ("cntUsage", wt.DWORD), ("th32ProcessID", wt.DWORD),
+                ("th32DefaultHeapID", ULONG_PTR), ("th32ModuleID", wt.DWORD),
+                ("cntThreads", wt.DWORD), ("th32ParentProcessID", wt.DWORD),
+                ("pcPriClassBase", wt.LONG), ("dwFlags", wt.DWORD), ("szExeFile", wt.WCHAR * 260)]
+
+
+class SHELLEXECUTEINFOW(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", wt.HWND),
+                ("lpVerb", wt.LPCWSTR), ("lpFile", wt.LPCWSTR), ("lpParameters", wt.LPCWSTR),
+                ("lpDirectory", wt.LPCWSTR), ("nShow", ctypes.c_int), ("hInstApp", wt.HINSTANCE),
+                ("lpIDList", wt.LPVOID), ("lpClass", wt.LPCWSTR), ("hkeyClass", wt.HKEY),
+                ("dwHotKey", wt.DWORD), ("hIconOrMonitor", wt.HANDLE), ("hProcess", wt.HANDLE)]
+
+
+MONITORENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ctypes.POINTER(RECT), wt.LPARAM)
+
+
 class MSG(ctypes.Structure):
     _fields_ = [("hwnd", wt.HWND), ("message", wt.UINT), ("wParam", wt.WPARAM),
                 ("lParam", wt.LPARAM), ("time", wt.DWORD), ("pt", wt.POINT)]
@@ -198,6 +226,8 @@ GetWindowPlacement = _f(user32, "GetWindowPlacement", wt.BOOL, wt.HWND, ctypes.P
 SetWindowPlacement = _f(user32, "SetWindowPlacement", wt.BOOL, wt.HWND, ctypes.POINTER(WINDOWPLACEMENT))
 MonitorFromWindow = _f(user32, "MonitorFromWindow", wt.HMONITOR, wt.HWND, wt.DWORD)
 GetMonitorInfoW = _f(user32, "GetMonitorInfoW", wt.BOOL, wt.HMONITOR, ctypes.POINTER(MONITORINFO))
+EnumDisplayMonitors = _f(user32, "EnumDisplayMonitors", wt.BOOL, wt.HDC, wt.LPVOID, MONITORENUMPROC, wt.LPARAM)
+PrintWindow = _f(user32, "PrintWindow", wt.BOOL, wt.HWND, wt.HDC, wt.UINT)
 AttachThreadInput = _f(user32, "AttachThreadInput", wt.BOOL, wt.DWORD, wt.DWORD, wt.BOOL)
 AllowSetForegroundWindow = _f(user32, "AllowSetForegroundWindow", wt.BOOL, wt.DWORD)
 keybd_event = _f(user32, "keybd_event", None, wt.BYTE, wt.BYTE, wt.DWORD, ULONG_PTR)
@@ -223,17 +253,30 @@ GetProcessTimes = _f(kernel32, "GetProcessTimes", wt.BOOL, HANDLE, ctypes.POINTE
 # Windows 8+: идентификатор приложения Магазина (AUMID) процесса
 GetApplicationUserModelId = _f(kernel32, "GetApplicationUserModelId", ctypes.c_long, HANDLE,
                                ctypes.POINTER(wt.UINT), wt.LPWSTR)
+CreateToolhelp32Snapshot = _f(kernel32, "CreateToolhelp32Snapshot", HANDLE, wt.DWORD, wt.DWORD)
+Process32FirstW = _f(kernel32, "Process32FirstW", wt.BOOL, HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+Process32NextW = _f(kernel32, "Process32NextW", wt.BOOL, HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+TerminateProcess = _f(kernel32, "TerminateProcess", wt.BOOL, HANDLE, wt.UINT)
 CreateMutexW = _f(kernel32, "CreateMutexW", HANDLE, wt.LPVOID, wt.BOOL, wt.LPCWSTR)
 
 # --- gdi32 -------------------------------------------------------------------
 GetObjectW = _f(gdi32, "GetObjectW", ctypes.c_int, wt.HANDLE, ctypes.c_int, wt.LPVOID)
 GetDIBits = _f(gdi32, "GetDIBits", ctypes.c_int, wt.HDC, wt.HBITMAP, wt.UINT, wt.UINT, wt.LPVOID,
                ctypes.POINTER(BITMAPINFO), wt.UINT)
+CreateCompatibleDC = _f(gdi32, "CreateCompatibleDC", wt.HDC, wt.HDC)
+CreateCompatibleBitmap = _f(gdi32, "CreateCompatibleBitmap", wt.HBITMAP, wt.HDC, ctypes.c_int, ctypes.c_int)
+SelectObject = _f(gdi32, "SelectObject", wt.HGDIOBJ, wt.HDC, wt.HGDIOBJ)
+DeleteDC = _f(gdi32, "DeleteDC", wt.BOOL, wt.HDC)
 DeleteObject = _f(gdi32, "DeleteObject", wt.BOOL, wt.HANDLE)
 
 # --- shell32 / dwmapi --------------------------------------------------------
 SHGetFileInfoW = _f(shell32, "SHGetFileInfoW", ULONG_PTR, wt.LPCWSTR, wt.DWORD,
                     ctypes.POINTER(SHFILEINFOW), wt.UINT, wt.UINT)
+ShellExecuteExW = _f(shell32, "ShellExecuteExW", wt.BOOL, ctypes.POINTER(SHELLEXECUTEINFOW))
+OpenProcessToken = _f(advapi32, "OpenProcessToken", wt.BOOL, HANDLE, wt.DWORD, ctypes.POINTER(HANDLE))
+GetTokenInformation = _f(advapi32, "GetTokenInformation", wt.BOOL, HANDLE, ctypes.c_int, wt.LPVOID,
+                         wt.DWORD, ctypes.POINTER(wt.DWORD))
+IsUserAnAdmin = _f(shell32, "IsUserAnAdmin", wt.BOOL)
 ShellExecuteW = _f(shell32, "ShellExecuteW", wt.HINSTANCE, wt.HWND, wt.LPCWSTR, wt.LPCWSTR,
                    wt.LPCWSTR, wt.LPCWSTR, ctypes.c_int)
 # Командная строка процесса (класс 60, Windows 8.1+)
