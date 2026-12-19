@@ -400,7 +400,8 @@ class SettingsDialog(QDialog):
         for lst, store in [(self.fav_list, self.favorites), (self.exc_list, self.excluded)] + self.tray_lists:
             lst.clear()
             for e in sorted(store.entries(), key=lambda e: e.added):
-                item = QListWidgetItem(f"{e.name or e.exe_name}  —  {e.exe_path}")
+                tip = f"  [{e.tip}]" if getattr(e, "tip", "") else ""
+                item = QListWidgetItem(f"{e.name or e.exe_name}{tip}  —  {e.exe_path}")
                 item.setData(Qt.ItemDataRole.UserRole, e.id)
                 lst.addItem(item)
         self._loading = True

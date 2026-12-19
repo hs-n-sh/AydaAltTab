@@ -54,7 +54,8 @@ class SidePane(QWidget):
 
     # --- миниатюра ----------------------------------------------------------
     def _wants_thumb(self, it: WindowInfo | None) -> bool:
-        return bool(it is not None and it.hwnd > 0 and not it.minimized
+        # Свёрнутые окна тоже: DWM хранит их последнее содержимое
+        return bool(it is not None and it.hwnd > 0
                     and not it.extra.get("tray") and not it.extra.get("not_running"))
 
     def _drop_thumb(self) -> None:
@@ -70,6 +71,8 @@ class SidePane(QWidget):
     def _area(self) -> QRect:
         """Область под миниатюру (логические пиксели виджета)."""
         title_h = self.fontMetrics().height() * 2 if self.item else 0
+        if self.item is not None and self.item.minimized:
+            title_h += self.fontMetrics().height() + 4   # строка «Окно свёрнуто»
         return self.rect().adjusted(PAD, PAD + title_h + TITLE_GAP, -PAD, -PAD)
 
     def _update_thumb(self) -> None:
@@ -90,7 +93,9 @@ class SidePane(QWidget):
         sw, sh = winapi.thumb_source_size(self._thumb)
         area = self._area()
         dpr = self.devicePixelRatioF()
-        if sw <= 0 or sh <= 0 or area.width() <= 0 or area.height() <= 0:
+        if sw < 50 or sh < 50 or area.width() <= 0 or area.height() <= 0:
+            # Пустая миниатюра (у некоторых свёрнутых окон) — рисуем значок
+            self._drop_thumb()
             return
         # Вписываем с сохранением пропорций, не крупнее исходного размера
         aw, ah = area.width() * dpr, area.height() * dpr
@@ -125,6 +130,11 @@ class SidePane(QWidget):
         title = it.title or t("row.untitled")
         p.drawText(title_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                    p.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, title_rect.width()))
+        if it.minimized:
+            p.setFont(self.font())
+            p.setPen(th.accent)
+            p.drawText(QRect(PAD, title_rect.bottom() + 1, title_rect.width(), fm.height() + 4),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, t("side.minimized"))
         if self._thumb is not None and self._thumb_rect.isValid():
             return  # миниатюру рисует сама система
         # Нет миниатюры: крупный значок и состояние

@@ -20,7 +20,7 @@ from . import paths
 
 log = logging.getLogger("ayda.config")
 
-SCHEMA = 3
+SCHEMA = 4
 
 DEFAULTS: dict[str, Any] = {
     "schema": SCHEMA,
@@ -34,12 +34,13 @@ DEFAULTS: dict[str, Any] = {
         "help": "F1",
         "info": "Ctrl+F1",
         "sort": "F2",
+        # F3 / Ctrl+F3 — в избранное / в исключённые, повторное нажатие убирает
         "favorite": "F3",
-        "unfavorite": "Ctrl+F3",
-        "exclude": "F4",
-        "unexclude": "Ctrl+F4",
+        "unfavorite": "",
+        "exclude": "Ctrl+F3",
+        "unexclude": "",
         "filter_favorites": "F5",
-        "filter_excluded": "Ctrl+F5",
+        "filter_excluded": "F4",
         "filter_tray": "F6",
         "tray_pin": "Ctrl+F6",
         "tray_menu": "Alt+F6",
@@ -84,7 +85,7 @@ DEFAULTS: dict[str, Any] = {
         "transparency_percent": 55,
         "show_exe": True,
         # Строка подсказок над поиском: всегда (True) или только по F12 (False)
-        "show_hints": True,
+        "show_hints": False,
     },
     "behavior": {
         # Задержка показа окна под курсором, мс (0 = выкл.)
@@ -149,6 +150,22 @@ def _migrate(loaded: Any) -> bool:
         hk = loaded.get("hotkeys")
         if isinstance(hk, dict) and hk.get("filter_excluded") == "F6":
             hk["filter_excluded"] = "Ctrl+F5"
+        changed = True
+    if schema < 4:
+        # 0.9: F3 / Ctrl+F3 переключают избранное / исключённые, F4 — фильтр исключённых;
+        # строка подсказок по умолчанию скрыта (F12)
+        hk = loaded.get("hotkeys")
+        if isinstance(hk, dict):
+            old = {"favorite": "F3", "unfavorite": "Ctrl+F3", "exclude": "F4",
+                   "unexclude": "Ctrl+F4", "filter_excluded": "Ctrl+F5"}
+            new = {"favorite": "F3", "unfavorite": "", "exclude": "Ctrl+F3",
+                   "unexclude": "", "filter_excluded": "F4"}
+            for k, v in old.items():
+                if hk.get(k, v) == v:
+                    hk[k] = new[k]
+        ap = loaded.get("appearance")
+        if isinstance(ap, dict):
+            ap["show_hints"] = False
         changed = True
     bh = loaded.get("behavior")
     if isinstance(bh, dict) and bh.get("sort_mode") == "taskbar":

@@ -148,7 +148,8 @@ class Switcher(QWidget):
         self.preview.delay_ms = max(0, min(5000, int(bh["preview_delay_ms"])))
         self.preview.skip_fullscreen = bool(bh["preview_skip_fullscreen"])
         self.preview.restore_minimized = bool(bh["preview_restore_minimized"])
-        self.grid.max_columns = 1 if int(ap.get("columns", 2)) == 1 else 2
+        # В режиме «меню сбоку» — всегда один столбец
+        self.grid.max_columns = 1 if int(ap.get("columns", 2)) == 1 or self._side_mode() else 2
         numbering = bh.get("row_numbering", "off")
         self.grid.numbering = numbering if numbering in ("off", "1-0", "01-99") else "off"
         self._clear_digits()
@@ -413,8 +414,7 @@ class Switcher(QWidget):
         key = self.config.get("hotkeys.toggle_hints") or ""
         text = t("search.placeholder")
         if key:
-            text = t("search.placeholder_hints", key=key,
-                     what=t("search.hints_hide") if self._hints_shown else t("search.hints_show")) + text
+            text = t("search.placeholder_hints", key=key) + text
         self.search.setPlaceholderText(text)
 
     def toggle_hints(self) -> None:
@@ -423,7 +423,8 @@ class Switcher(QWidget):
         self.hints.setVisible(self._hints_shown)
         self._update_placeholder()
         if self.isVisible():
-            self.update_geometry(self.screen(), recenter=False)
+            # Высота меню изменилась — центрируем заново
+            self.update_geometry(self.screen(), recenter=True)
 
     def dismiss(self, restore_focus: bool) -> None:
         if not self.isVisible():
@@ -477,8 +478,19 @@ class Switcher(QWidget):
     # --- программы из трея -------------------------------------------------
     @staticmethod
     def _tray_names(it: WindowInfo) -> list[str]:
-        stem = ntpath.splitext(ntpath.basename(it.exe_path or it.exe_name))[0].lower()
-        return [n for n in (stem, (it.title or "").lower()) if n]
+        """Чем значок может быть подписан: подсказки из реестра, описание exe, заголовок, имя exe."""
+        names: list[str] = []
+        try:
+            names += winapi.tray_tooltips(it.exe_path)
+            names += winapi.program_names(it.exe_path) if it.exe_path else []
+        except Exception:
+            log.exception("Подсказки значка %s", it.exe_name)
+        names += [it.title or "", ntpath.splitext(ntpath.basename(it.exe_path or it.exe_name))[0]]
+        out: list[str] = []
+        for n in names:
+            if n and n not in out:
+                out.append(n)
+        return out
 
     def _activate_tray(self, it: WindowInfo) -> None:
         """Enter на программе из трея: меню значка (если отмечено Alt+F6) или показать окно."""
@@ -496,8 +508,10 @@ class Switcher(QWidget):
             self.notify.emit(t("error.launch_failed", name=it.title or it.exe_name))
 
     def _open_tray_menu(self, it: WindowInfo, overflow_tried: bool) -> None:
+        entry = next((e for e in self.tray_menu.entries() if e.id.lower() == it.app_id), None)
+        tip = entry.tip if entry else ""
         try:
-            rect = winapi.find_tray_icon(self._tray_names(it))
+            rect = winapi.find_tray_icon(tip, self._tray_names(it))
         except Exception:
             log.exception("Поиск значка в трее")
             rect = None
@@ -515,14 +529,52 @@ class Switcher(QWidget):
                 QTimer.singleShot(400, lambda: self._open_tray_menu(it, overflow_tried=True))
                 return
         try:
-            log.warning("Значок %s в трее не найден. Кнопки трея: %s",
-                        self._tray_names(it), winapi.tray_button_names())
+            log.warning("Значок %s (подсказка %r, имена %s) в трее не найден. Кнопки трея: %s",
+                        it.exe_name, tip, self._tray_names(it), winapi.tray_button_names())
         except Exception:
             log.exception("Список кнопок трея")
-        self.notify.emit(t("msg.tray_icon_not_found", name=it.title or it.exe_name))
+        self.notify.emit(t("msg.tray_icon_not_found", name=it.title or it.exe_name,
+                           key=self.config.get("hotkeys.tray_menu") or "Alt+F6"))
 
     def _tray_entry(self, it: WindowInfo) -> AppEntry:
         return AppEntry(id=it.app_id, exe_path=it.exe_path, name=it.title)
+
+    def _choose_tray_tip(self, it: WindowInfo) -> str:
+        """Подсказка значка программы: из реестра Windows, а если её нет — выбор из списка значков."""
+        try:
+            tips = winapi.tray_tooltips(it.exe_path)
+        except Exception:
+            log.exception("Подсказки значка из реестра")
+            tips = []
+        if tips:
+            return tips[0].split("\n", 1)[0]
+        try:
+            choices = winapi.tray_icon_choices()
+        except Exception:
+            log.exception("Список значков трея")
+            choices = []
+        if not choices:
+            return ""
+        menu = QMenu(self)
+        menu.setFont(self.ui_font)
+        head = menu.addAction(t("tray.pick_icon", name=it.title or it.exe_name))
+        head.setEnabled(False)
+        menu.addSeparator()
+        picked: list[str] = []
+        for c in choices:
+            menu.addAction(c).triggered.connect(lambda _c=False, v=c: picked.append(v))
+        r = self.grid.item_rect(self.grid.current) if self.grid.current >= 0 else None
+        pos = self.grid.mapToGlobal(QPoint(r.left() + 40, r.bottom())) if r is not None \
+            else self.search.mapToGlobal(QPoint(0, self.search.height()))
+        self._modal = True
+        try:
+            menu.exec(pos)
+        finally:
+            self._modal = False
+        if self.isVisible():
+            self.activateWindow()
+            self.search.setFocus()
+        return picked[0] if picked else ""
 
     def toggle_tray_mark(self, target: AppList) -> None:
         """Ctrl+F6 / Alt+F6: отметка программы трея (повторное нажатие снимает)."""
@@ -535,9 +587,17 @@ class Switcher(QWidget):
         if it.app_id in target:
             target.remove(it.app_id)
             self.notify.emit(t("msg.tray_unpinned" if pinned else "msg.tray_menu_off", name=name))
-        else:
+        elif pinned:
             target.add(self._tray_entry(it))
-            self.notify.emit(t("msg.tray_pinned" if pinned else "msg.tray_menu_on", name=name))
+            self.notify.emit(t("msg.tray_pinned", name=name))
+        else:
+            entry = self._tray_entry(it)
+            entry.tip = self._choose_tray_tip(it)
+            target.add(entry)
+            if entry.tip:
+                self.notify.emit(t("msg.tray_menu_tip", name=name, tip=entry.tip))
+            else:
+                self.notify.emit(t("msg.tray_menu_on", name=name))
         for x in self.tray_items:
             x.extra["tray_pin"] = x.app_id in self.tray_pinned
             x.extra["tray_menu"] = x.app_id in self.tray_menu
@@ -863,9 +923,9 @@ class Switcher(QWidget):
         log.debug("Действие %s", action)
         handler = {
             "sort": self.cycle_sort,
-            "favorite": lambda: self.add_mark(self.favorites, self.excluded),
+            "favorite": lambda: self.toggle_mark(self.favorites, self.excluded),
             "unfavorite": lambda: self.remove_mark(self.favorites),
-            "exclude": lambda: self.add_mark(self.excluded, self.favorites),
+            "exclude": lambda: self.toggle_mark(self.excluded, self.favorites),
             "unexclude": lambda: self.remove_mark(self.excluded),
             "screenshot": lambda: self._shot_current(False),
             "screenshot_file": lambda: self._shot_current(True),
@@ -1198,11 +1258,11 @@ class Switcher(QWidget):
             menu.addSeparator()
         mark = self._mark_of(it)
         if mark == "fav":
-            add(t("ctx.unfavorite"), lambda: self.run_action("unfavorite"), hk.get("unfavorite", ""))
+            add(t("ctx.unfavorite"), lambda: self.run_action("unfavorite"), hk.get("unfavorite") or hk.get("favorite", ""))
         else:
             add(t("ctx.favorite"), lambda: self.run_action("favorite"), hk.get("favorite", ""))
         if mark == "excl":
-            add(t("ctx.unexclude"), lambda: self.run_action("unexclude"), hk.get("unexclude", ""))
+            add(t("ctx.unexclude"), lambda: self.run_action("unexclude"), hk.get("unexclude") or hk.get("exclude", ""))
         else:
             add(t("ctx.exclude"), lambda: self.run_action("exclude"), hk.get("exclude", ""))
         menu.addSeparator()

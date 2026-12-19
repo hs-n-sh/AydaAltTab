@@ -316,9 +316,22 @@ def show_hidden_window(hwnd: int) -> bool:
     return hwnd != 9001          # «Steam» не показывает окно — проверка запуска копии
 
 
-def find_tray_icon(wanted):
-    calls.append(("find_icon", tuple(wanted)))
-    return (10, 10, 30, 30) if any("telegram" in x for x in wanted) else None
+def find_tray_icon(tip, names):
+    calls.append(("find_icon", tip, tuple(names)))
+    found = [n for n in [tip] + list(names) if n and n.lower().startswith(("telegram", "steam client"))]
+    return (10, 10, 30, 30) if found else None
+
+
+def tray_tooltips(exe_path):
+    return ["Telegram"] if "telegram" in (exe_path or "").lower() else []
+
+
+def program_names(exe_path):
+    return ["Steam"] if "steam" in (exe_path or "").lower() else []
+
+
+def tray_icon_choices():
+    return ["Telegram", "Steam Client Bootstrapper", "Громкость"]
 
 
 def open_overflow() -> bool:
@@ -331,7 +344,7 @@ def click_at(rect, right=True) -> None:
 
 
 def tray_button_names():
-    return ["Telegram", "Volume"]
+    return ["'Telegram'", "'Громкость'"]
 
 
 def thumb_register(dest_hwnd: int, src_hwnd: int):
