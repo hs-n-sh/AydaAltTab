@@ -51,6 +51,8 @@ class WindowGrid(QWidget):
         # Число окон той же программы (для отметки-счётчика)
         self.count_provider: Callable[[WindowInfo], int] = lambda _it: 1
         self.check_slot = False
+        # Нумерация строк: off | 1-0 | 01-99 (номера — на текущей странице)
+        self.numbering = "off"
         self.setFont(font)
         self._small = QFont(font)
         self._small.setPointSizeF(max(6.0, font.pointSizeF() * 0.9))
@@ -231,7 +233,7 @@ class WindowGrid(QWidget):
         for i in range(start, min(len(self.items), start + cols * per_col)):
             r = self.item_rect(i)
             if r is not None:
-                self._paint_row(p, r, self.items[i], i == self.current, i == self.hover)
+                self._paint_row(p, r, self.items[i], i == self.current, i == self.hover, i - start + 1)
         if scroll:
             last = min(len(self.items), start + cols * per_col)
             p.setFont(self._small)
@@ -240,7 +242,24 @@ class WindowGrid(QWidget):
                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                        t("page.indicator", first=start + 1, last=last, total=len(self.items)))
 
-    def _paint_row(self, p: QPainter, r: QRect, it: WindowInfo, selected: bool, hovered: bool) -> None:
+    def number_label(self, n: int) -> str:
+        """Подпись номера строки на странице ('' — без номера)."""
+        if self.numbering == "1-0":
+            return str(n % 10) if n <= 10 else ""
+        if self.numbering == "01-99":
+            return f"{n:02d}" if n <= 99 else ""
+        return ""
+
+    def index_for_number(self, n: int) -> int:
+        """Номер на странице → индекс строки (-1, если такой строки нет)."""
+        cols, per_col, _ = self.layout_info()
+        if n < 1 or n > cols * per_col:
+            return -1
+        i = self._start() + n - 1
+        return i if i < len(self.items) else -1
+
+    def _paint_row(self, p: QPainter, r: QRect, it: WindowInfo, selected: bool, hovered: bool,
+                   number: int = 0) -> None:
         th = self.theme
         if selected or hovered:
             p.setPen(Qt.PenStyle.NoPen)
@@ -249,6 +268,17 @@ class WindowGrid(QWidget):
         x = r.left() + self.PAD_X
         right = r.right() - self.PAD_X
         not_running = bool(it.extra.get("not_running"))
+        # Номер строки
+        if self.numbering != "off":
+            fm = QFontMetrics(self._small)
+            slot = fm.horizontalAdvance("00") + 6
+            label = self.number_label(number)
+            if label:
+                p.setFont(self._small)
+                p.setPen(th.accent if selected else th.text_dim)
+                p.drawText(QRect(x, r.top(), slot - 6, r.height()),
+                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, label)
+            x += slot
         # Галочка множественного выбора
         if self.check_slot:
             if self.checked_provider(it):

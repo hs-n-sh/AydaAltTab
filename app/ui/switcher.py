@@ -42,7 +42,8 @@ class Switcher(QWidget):
     notify = Signal(str)   # короткое сообщение пользователю (через трей)
     save_config = Signal()  # меню изменило настройки (например, сортировку) — сохранить файл
     settings_requested = Signal()
-    passthrough_changed = Signal(bool)  # Ctrl+F12: меню пропускает ввод в окно под ним
+    passthrough_changed = Signal(bool)
+    profile_restore = Signal(str)       # восстановить профиль (выполняет AppController)  # Ctrl+F12: меню пропускает ввод в окно под ним
 
     def __init__(self, config: Config, theme: Theme):
         super().__init__(None)
@@ -66,6 +67,8 @@ class Switcher(QWidget):
         self._icons: dict[int, QPixmap] = {}
         self._dpr = 1.0
         self.passthrough = False        # режим Ctrl+F12
+        self._digits = ""               # первая цифра номера в режиме 01–99 (ждём вторую)
+        self.workspaces = None          # WorkspaceManager (задаёт AppController)
         self._translucent = False       # режим F11 (не запоминается)
         self._backdrop = "none"         # фон меню из настроек
         self._backdrop_on = False       # фон включён на окне (размытие / Acrylic / Mica)
@@ -137,6 +140,9 @@ class Switcher(QWidget):
         self.preview.delay_ms = max(0, min(5000, int(bh["preview_delay_ms"])))
         self.preview.skip_fullscreen = bool(bh["preview_skip_fullscreen"])
         self.preview.restore_minimized = bool(bh["preview_restore_minimized"])
+        numbering = bh.get("row_numbering", "off")
+        self.grid.numbering = numbering if numbering in ("off", "1-0", "01-99") else "off"
+        self._clear_digits()
         self.apply_theme(theme or self.theme)
         self._set_backdrop_mode(str(ap.get("backdrop", "none")))
 
@@ -588,7 +594,9 @@ class Switcher(QWidget):
             self.activate_current()
             return True
         if key == K.Key_Escape:
-            if self.info.isVisible():
+            if self._digits:
+                self._clear_digits()
+            elif self.info.isVisible():
                 self.info.hide()
             elif self.search.text():
                 self.search.clear()
@@ -597,6 +605,8 @@ class Switcher(QWidget):
                 self._refilter()
             else:
                 self.dismiss(restore_focus=True)
+            return True
+        if self._handle_digit(event):
             return True
         if key == K.Key_Menu or (key == K.Key_F10 and mods == Qt.KeyboardModifier.ShiftModifier):
             self._context_for_current()
@@ -947,6 +957,13 @@ class Switcher(QWidget):
             add(t("ctx.close_all"), self.action_close_all, hk.get("close_all", ""), enabled=not self.marked)
             add(t("ctx.kill"), self.action_kill, hk.get("kill", ""), enabled=not self.marked)
             add(t("ctx.kill_all"), self.action_kill_all, hk.get("kill_all", ""), enabled=not self.marked)
+        if self.workspaces is not None:
+            from .profiles_menu import fill_profiles_menu
+            sub = menu.addMenu(t("profiles.menu"))
+            items = self._profile_items()
+            fill_profiles_menu(sub, self.workspaces.names(), self.profile_restore.emit, self.save_profile,
+                               t("profiles.save_marked", n=len(items)) if self.marked
+                               else t("profiles.save_list", n=len(items)), busy=self.workspaces.busy)
         menu.addSeparator()
         add(t("ctx.info"), self.toggle_info, hk.get("info", ""))
         add(t("ctx.settings"), self.open_settings, hk.get("settings", ""))
@@ -958,6 +975,42 @@ class Switcher(QWidget):
         if self.isVisible():
             self.activateWindow()
             self.search.setFocus()
+
+    # --- профили (M9) --------------------------------------------------------
+    def _profile_items(self) -> list[WindowInfo]:
+        """Окна для нового профиля: отмеченные, а без отметок — все запущенные в списке."""
+        src = self._marked_items() if self.marked else self.grid.items
+        return [it for it in src if it.hwnd > 0]
+
+    def windows_for_profile(self) -> list[WindowInfo]:
+        """Окна для профиля из трея: все окна, кроме исключённых."""
+        bh = self.config.get("behavior")
+        try:
+            items = winapi.enumerate_windows(True, bool(bh["show_untitled"]))
+        except Exception:
+            log.exception("Ошибка перечисления окон")
+            return []
+        return [it for it in items if not self._is_excluded(it) and int(it.hwnd) != self._menu_hwnd()]
+
+    def save_profile(self) -> None:
+        from .profiles_menu import ask_profile_name
+        items = self._profile_items()
+        if not items:
+            self.notify.emit(t("profiles.nothing"))
+            return
+        self.preview.end_cancel()
+        self._modal = True
+        try:
+            name = ask_profile_name(self, self.workspaces.unique_name(t("profiles.default_name")), len(items),
+                                    self.workspaces.names())
+        finally:
+            self._modal = False
+        if self.isVisible():
+            self.activateWindow()
+            self.search.setFocus()
+        if name:
+            ws = self.workspaces.save_from(name, items)
+            self.notify.emit(t("profiles.saved", name=name, n=len(ws.windows)))
 
     def _window_op(self, fn, it: WindowInfo) -> None:
         """Действие над окном из контекстного меню; меню остаётся открытым и в фокусе."""
@@ -1078,8 +1131,46 @@ class Switcher(QWidget):
             hwnd = int(self.winId())
             QTimer.singleShot(0, lambda: winapi.force_foreground(hwnd, restore=False))
 
+    # --- M9: выбор строки по номеру --------------------------------------------
+    def _handle_digit(self, event) -> bool:
+        """Цифры при включённой нумерации выбирают строку и переключают на неё.
+
+        Если строка поиска начинается с «#» (поиск по PID), цифры идут в поиск.
+        """
+        if self.grid.numbering == "off" or self.search.text().startswith("#"):
+            return False
+        mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        if mods != Qt.KeyboardModifier.NoModifier or not (Qt.Key.Key_0 <= event.key() <= Qt.Key.Key_9):
+            return False
+        d = event.key() - Qt.Key.Key_0
+        if self.grid.numbering == "1-0":
+            self._pick_number(10 if d == 0 else d)
+            return True
+        if not self._digits:
+            self._digits = str(d)
+            self._update_status()
+            return True
+        n = int(self._digits + str(d))
+        self._clear_digits()
+        self._pick_number(n)
+        return True
+
+    def _clear_digits(self) -> None:
+        if self._digits:
+            self._digits = ""
+            self._update_status()
+
+    def _pick_number(self, n: int) -> None:
+        idx = self.grid.index_for_number(n)
+        if idx < 0:
+            return
+        self.grid.set_current(idx)
+        self.activate_current()
+
     def _update_status(self) -> None:
         parts = [t(f"sort.{self.config.get('behavior.sort_mode')}")]
+        if self._digits:
+            parts.insert(0, f"№ {self._digits}_")
         if self.filter_mode:
             parts.append(t(f"filter.{self.filter_mode}"))
         if self.marked:

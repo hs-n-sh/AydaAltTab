@@ -28,6 +28,7 @@ from .single_instance import SingleInstance
 from .theme import build_palette, build_theme
 from .ui.switcher import Switcher
 from .ui.tray import Tray
+from .workspaces import WorkspaceManager
 
 log = logging.getLogger("ayda")
 
@@ -41,9 +42,16 @@ class AppController:
         app.setPalette(build_palette(self.theme))
         app.setStyleSheet(self.theme.qss)
         self.switcher = Switcher(config, self.theme)
+        self.workspaces = WorkspaceManager(app)
+        self.workspaces.finished.connect(self._profile_restored)
+        self.switcher.workspaces = self.workspaces
         self.settings_dialog = None
         from . import winapi
-        self.tray = Tray(app.windowIcon(), show_admin=winapi.IS_WINDOWS and not winapi.is_admin())
+        self.tray = Tray(app.windowIcon(), show_admin=winapi.IS_WINDOWS and not winapi.is_admin(),
+                         profile_names=self.workspaces.names, profiles_busy=lambda: self.workspaces.busy)
+        self.tray.profile_restore.connect(self.restore_profile)
+        self.tray.profile_save.connect(self.save_profile_from_tray)
+        self.switcher.profile_restore.connect(self.restore_profile)
         self.tray.admin_requested.connect(self.relaunch_as_admin)
         self.tray.show_requested.connect(lambda: self.switcher.open_menu())
         self.tray.settings_requested.connect(self.open_settings)
@@ -135,7 +143,8 @@ class AppController:
             self.settings_dialog.activateWindow()
             return
         self.hotkeys.unregister_all()
-        dlg = SettingsDialog(self.config, self.switcher.favorites, self.switcher.excluded)
+        dlg = SettingsDialog(self.config, self.switcher.favorites, self.switcher.excluded, self.workspaces)
+        dlg.profile_restore.connect(self.restore_profile)
         self.settings_dialog = dlg
         self._settings_timer = QTimer(dlg)
         self._settings_timer.setSingleShot(True)
@@ -227,6 +236,31 @@ class AppController:
         self.instance.listen()
         self.register_hotkeys()
         self.notify(t("error.relaunch_failed"))
+
+    # --- профили (M9) ------------------------------------------------------
+    def save_profile_from_tray(self) -> None:
+        from .ui.profiles_menu import ask_profile_name
+        items = self.switcher.windows_for_profile()
+        name = ask_profile_name(None, self.workspaces.unique_name(t("profiles.default_name")), len(items),
+                                self.workspaces.names())
+        if name:
+            ws = self.workspaces.save_from(name, items)
+            self.notify(t("profiles.saved", name=name, n=len(ws.windows)))
+
+    def restore_profile(self, name: str) -> None:
+        if self.workspaces.busy:
+            self.notify(t("profiles.busy"))
+            return
+        self.switcher.dismiss(restore_focus=False)
+        if not self.workspaces.restore(name):
+            self.notify(t("profiles.not_found", name=name))
+
+    def _profile_restored(self, name: str, placed: int, launched: int, failed: list) -> None:
+        text = t("profiles.restored", name=name, placed=placed, launched=launched)
+        if failed:
+            import ntpath
+            text += "\n" + t("profiles.failed", list=", ".join(sorted({ntpath.basename(f) for f in failed})))
+        self.notify(text)
 
     def notify(self, text: str) -> None:
         log.info("Сообщение: %s", text)
