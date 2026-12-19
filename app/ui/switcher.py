@@ -67,11 +67,7 @@ class Switcher(QWidget):
         self._icons: dict[int, QPixmap] = {}
         self._dpr = 1.0
         self.passthrough = False        # режим Ctrl+F12
-        self._digits = ""               # первая цифра номера в режиме 01–99
-        self._digits_timer = QTimer(self)
-        self._digits_timer.setSingleShot(True)
-        self._digits_timer.setInterval(1500)
-        self._digits_timer.timeout.connect(self._clear_digits)
+        self._digits = ""               # первая цифра номера в режиме 01–99 (ждём вторую)
         self.workspaces = None          # WorkspaceManager (задаёт AppController)
         self._translucent = False       # режим F11 (не запоминается)
         self._backdrop = "none"         # фон меню из настроек
@@ -1151,7 +1147,6 @@ class Switcher(QWidget):
             return True
         if not self._digits:
             self._digits = str(d)
-            self._digits_timer.start()
             self._update_status()
             return True
         n = int(self._digits + str(d))
@@ -1160,7 +1155,6 @@ class Switcher(QWidget):
         return True
 
     def _clear_digits(self) -> None:
-        self._digits_timer.stop()
         if self._digits:
             self._digits = ""
             self._update_status()
