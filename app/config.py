@@ -20,7 +20,7 @@ from . import paths
 
 log = logging.getLogger("ayda.config")
 
-SCHEMA = 2
+SCHEMA = 3
 
 DEFAULTS: dict[str, Any] = {
     "schema": SCHEMA,
@@ -39,7 +39,10 @@ DEFAULTS: dict[str, Any] = {
         "exclude": "F4",
         "unexclude": "Ctrl+F4",
         "filter_favorites": "F5",
-        "filter_excluded": "F6",
+        "filter_excluded": "Ctrl+F5",
+        "filter_tray": "F6",
+        "tray_pin": "Ctrl+F6",
+        "tray_menu": "Alt+F6",
         "close": "F7",
         "close_all": "Ctrl+F7",
         "kill": "F8",
@@ -105,6 +108,12 @@ DEFAULTS: dict[str, Any] = {
         "hold_mode": False,
         # Заменить системный Alt+Tab этим меню (низкоуровневый хук клавиатуры)
         "replace_alt_tab": False,
+        # raise — поднимать окно под курсором; side — меню у края экрана, рядом миниатюра окна
+        "menu_mode": "raise",
+        # left | right — у какого края стоит меню в режиме side
+        "side_position": "right",
+        # Отступ меню от края экрана, % ширины экрана
+        "side_offset_percent": 10,
     },
     # Правила исключений (см. app/rules.py)
     "exclusion_rules": [],
@@ -134,6 +143,12 @@ def _migrate(loaded: Any) -> bool:
         if "hints" in ap:
             ap["show_hints"] = ap.pop("hints") != "hidden"
         loaded["appearance"] = ap
+        changed = True
+    if schema < 3:
+        # 0.9: F6 — программы из трея, список исключённых переехал на Ctrl+F5
+        hk = loaded.get("hotkeys")
+        if isinstance(hk, dict) and hk.get("filter_excluded") == "F6":
+            hk["filter_excluded"] = "Ctrl+F5"
         changed = True
     bh = loaded.get("behavior")
     if isinstance(bh, dict) and bh.get("sort_mode") == "taskbar":

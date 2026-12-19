@@ -27,6 +27,7 @@ from .confirm import ConfirmDialog
 from .help import HelpDialog
 from .grid import WindowGrid, describe
 from .hints import HintBar, build_hints
+from .sidepane import SidePane
 
 log = logging.getLogger("ayda.switcher")
 
@@ -36,6 +37,7 @@ SPACING = 8
 
 FILTER_FAVORITES = "favorites"
 FILTER_EXCLUDED = "excluded"
+FILTER_TRAY = "tray"
 
 
 class Switcher(QWidget):
@@ -55,6 +57,12 @@ class Switcher(QWidget):
         self.favorites.load()
         self.excluded = AppList(paths.EXCLUDED_FILE)
         self.excluded.load()
+        self.tray_pinned = AppList(paths.TRAY_PINNED_FILE)   # программы трея в общем списке
+        self.tray_pinned.load()
+        self.tray_menu = AppList(paths.TRAY_MENU_FILE)       # Enter — меню значка в трее
+        self.tray_menu.load()
+        self.tray_items: list[WindowInfo] = []   # программы, спрятанные в трей
+        self.side: SidePane | None = None        # панель миниатюры (режим «меню сбоку»)
         self.filter_mode: str | None = None
         self.marked: set[int] = set()   # hwnd отмеченных строк
         self._modal = False             # открыто окно подтверждения — не закрываться по потере фокуса
@@ -144,6 +152,10 @@ class Switcher(QWidget):
         numbering = bh.get("row_numbering", "off")
         self.grid.numbering = numbering if numbering in ("off", "1-0", "01-99") else "off"
         self._clear_digits()
+        if self.side is not None:
+            self.side.setFont(self.ui_font)
+            if not self._side_mode():
+                self._hide_side()
         self.apply_theme(theme or self.theme)
         self._set_backdrop_mode(str(ap.get("backdrop", "none")))
 
@@ -188,6 +200,9 @@ class Switcher(QWidget):
 
     # --- оформление --------------------------------------------------------
     def apply_theme(self, theme: Theme) -> None:
+        if self.side is not None:
+            self.side.theme = theme
+            self.side.update()
         self.theme = theme
         self.hints.theme = theme
         self.grid.theme = theme
@@ -280,12 +295,52 @@ class Switcher(QWidget):
             self.search.style().unpolish(self.search)
             self.search.style().polish(self.search)
         it = self.grid.current_item()
-        if self.isVisible() and it is None:
-            self.preview.schedule(0)
-        if self.isVisible() and it is not None:
-            self.preview.schedule(it.hwnd if it.hwnd > 0 else 0)
+        if self.isVisible():
+            if self._side_mode():
+                if self.side is not None:
+                    self.side.show_item(it)
+            elif it is None or it.hwnd <= 0 or it.extra.get("tray"):
+                self.preview.schedule(0)
+            else:
+                self.preview.schedule(it.hwnd)
         if self.info.isVisible():
             self._show_info()
+
+    # --- режим «меню сбоку» ---------------------------------------------------
+    def _side_mode(self) -> bool:
+        return self.config.get("behavior.menu_mode") == "side"
+
+    def _ensure_side(self) -> SidePane:
+        if self.side is None:
+            self.side = SidePane(self.theme, self.ui_font, self._icon_for)
+        return self.side
+
+    def _place_side(self, screen) -> None:
+        """Панель миниатюры занимает часть экрана по другую сторону от меню."""
+        if not self._side_mode() or self.passthrough:
+            self._hide_side()
+            return
+        pane = self._ensure_side()
+        avail = screen.availableGeometry()
+        g = self.geometry()
+        gap = 12
+        if self.config.get("behavior.side_position") == "left":
+            left, right = g.right() + 1 + gap, avail.right() - gap
+        else:
+            left, right = avail.left() + gap, g.left() - 1 - gap
+        if right - left < 200:
+            self._hide_side()
+            return
+        pane.setGeometry(QRect(left, avail.top() + gap, right - left + 1, avail.height() - 2 * gap))
+        if not pane.isVisible():
+            pane.show()
+            if winapi.IS_WINDOWS:
+                winapi.set_topmost(int(pane.winId()), True)
+        pane.show_item(self.grid.current_item())
+
+    def _hide_side(self) -> None:
+        if self.side is not None and self.side.isVisible():
+            self.side.hide()
 
     # --- открытие / закрытие -----------------------------------------------
     def toggle_or_step(self, back: bool = False) -> None:
@@ -328,6 +383,7 @@ class Switcher(QWidget):
             self.grid.set_current(self._previous_index(), force=True)
         self._anchor_top = None
         self.update_geometry(screen, recenter=True)
+        self._place_side(screen)
         self.show()
         self.raise_()
         self.activateWindow()
@@ -387,6 +443,9 @@ class Switcher(QWidget):
         if it.extra.get("not_running"):
             self._launch(it)
             return
+        if it.extra.get("tray"):
+            self._activate_tray(it)
+            return
         self._switching = True
         try:
             self.preview.end_commit(it.hwnd)
@@ -415,6 +474,75 @@ class Switcher(QWidget):
         else:
             self.notify.emit(t("error.launch_failed", name=entry.name or entry.exe_name))
 
+    # --- программы из трея -------------------------------------------------
+    @staticmethod
+    def _tray_names(it: WindowInfo) -> list[str]:
+        stem = ntpath.splitext(ntpath.basename(it.exe_path or it.exe_name))[0].lower()
+        return [n for n in (stem, (it.title or "").lower()) if n]
+
+    def _activate_tray(self, it: WindowInfo) -> None:
+        """Enter на программе из трея: меню значка (если отмечено Alt+F6) или показать окно."""
+        self.preview.end_cancel()
+        self.hide()
+        if it.app_id in self.tray_menu:
+            self._open_tray_menu(it, overflow_tried=False)
+            return
+        if winapi.show_hidden_window(it.hwnd):
+            winapi.force_foreground(it.hwnd, restore=True)
+            return
+        # Окно не показалось — запускаем программу: обычно она сама показывает своё окно
+        log.info("Окно %s (%s) из трея не показалось — запуск exe", it.hwnd, it.exe_name)
+        if not it.exe_path or not winapi.launch(it.exe_path, "", ""):
+            self.notify.emit(t("error.launch_failed", name=it.title or it.exe_name))
+
+    def _open_tray_menu(self, it: WindowInfo, overflow_tried: bool) -> None:
+        try:
+            rect = winapi.find_tray_icon(self._tray_names(it))
+        except Exception:
+            log.exception("Поиск значка в трее")
+            rect = None
+        if rect is not None:
+            winapi.click_at(rect, right=True)
+            return
+        if not overflow_tried:
+            # Значок может быть в скрытой области — раскрываем её и ищем ещё раз
+            try:
+                opened = winapi.open_overflow()
+            except Exception:
+                log.exception("Не открылась скрытая область трея")
+                opened = False
+            if opened:
+                QTimer.singleShot(400, lambda: self._open_tray_menu(it, overflow_tried=True))
+                return
+        try:
+            log.warning("Значок %s в трее не найден. Кнопки трея: %s",
+                        self._tray_names(it), winapi.tray_button_names())
+        except Exception:
+            log.exception("Список кнопок трея")
+        self.notify.emit(t("msg.tray_icon_not_found", name=it.title or it.exe_name))
+
+    def _tray_entry(self, it: WindowInfo) -> AppEntry:
+        return AppEntry(id=it.app_id, exe_path=it.exe_path, name=it.title)
+
+    def toggle_tray_mark(self, target: AppList) -> None:
+        """Ctrl+F6 / Alt+F6: отметка программы трея (повторное нажатие снимает)."""
+        it = self.grid.current_item()
+        if it is None or not it.extra.get("tray"):
+            self.notify.emit(t("msg.not_tray", key=self.config.get("hotkeys.filter_tray") or "F6"))
+            return
+        name = it.title or it.exe_name
+        pinned = target is self.tray_pinned
+        if it.app_id in target:
+            target.remove(it.app_id)
+            self.notify.emit(t("msg.tray_unpinned" if pinned else "msg.tray_menu_off", name=name))
+        else:
+            target.add(self._tray_entry(it))
+            self.notify.emit(t("msg.tray_pinned" if pinned else "msg.tray_menu_on", name=name))
+        for x in self.tray_items:
+            x.extra["tray_pin"] = x.app_id in self.tray_pinned
+            x.extra["tray_menu"] = x.app_id in self.tray_menu
+        self._refilter(keep_hwnd=it.hwnd)
+
     def hold_released(self) -> None:
         """Отпущен модификатор (режим удержания или Alt+Tab) — переключиться на выбранное окно."""
         if not self.hold_active:
@@ -428,6 +556,7 @@ class Switcher(QWidget):
         # Страховка: при любом скрытии меню окна возвращаются на место
         self.preview.end_cancel()
         self.info.hide()
+        self._hide_side()
         if self.passthrough:
             self._passthrough_off()
         super().hideEvent(event)
@@ -435,7 +564,7 @@ class Switcher(QWidget):
             QTimer.singleShot(0, lambda: self._set_backdrop_mode(self._backdrop))
 
     # --- данные ------------------------------------------------------------
-    def reload(self, select_hwnd: int = 0) -> None:
+    def _collect(self) -> None:
         bh = self.config.get("behavior")
         try:
             items = winapi.enumerate_windows(bool(bh["show_minimized"]), bool(bh["show_untitled"]))
@@ -444,6 +573,26 @@ class Switcher(QWidget):
             items = []
         self.tracker.update(items)
         self.all_items = sort_items(items, bh["sort_mode"], self.tracker)
+        self._collect_tray()
+
+    def _collect_tray(self) -> None:
+        """Программы в трее ищем, только когда они нужны: открыт список F6 или есть отмеченные."""
+        self.tray_items = []
+        if self.filter_mode != FILTER_TRAY and not self.tray_pinned.entries():
+            return
+        try:
+            tray = winapi.enumerate_tray_apps({it.pid for it in self.all_items},
+                                              {it.app_id for it in self.all_items})
+        except Exception:
+            log.exception("Ошибка поиска программ в трее")
+            tray = []
+        for it in tray:
+            it.extra["tray_pin"] = it.app_id in self.tray_pinned
+            it.extra["tray_menu"] = it.app_id in self.tray_menu
+        self.tray_items = sorted(tray, key=lambda i: (i.title or i.exe_name).lower())
+
+    def reload(self, select_hwnd: int = 0) -> None:
+        self._collect()
         self._apply_filter(select_hwnd=select_hwnd)
 
     def _by_rule(self, it: WindowInfo) -> bool:
@@ -480,8 +629,13 @@ class Switcher(QWidget):
         elif self.filter_mode == FILTER_EXCLUDED:
             items = [it for it in self.all_items if self._is_excluded(it)]
             rest = [e for e in self.excluded.entries() if e.id.lower() not in running]
+        elif self.filter_mode == FILTER_TRAY:
+            return [it for it in self.tray_items if not self._is_excluded(it)]
         else:
-            return [it for it in self.all_items if not self._is_excluded(it)]
+            # Отмеченные Ctrl+F6 программы трея — в конце общего списка
+            return ([it for it in self.all_items if not self._is_excluded(it)]
+                    + [it for it in self.tray_items
+                       if it.extra.get("tray_pin") and not self._is_excluded(it)])
         # Не запущенные — внизу, в порядке добавления
         rest.sort(key=lambda e: e.added)
         return items + [self._pseudo_item(e, n) for n, e in enumerate(rest)]
@@ -494,6 +648,8 @@ class Switcher(QWidget):
             return t("empty.no_favorites", key=hk.get("favorite", ""))
         if self.filter_mode == FILTER_EXCLUDED:
             return t("empty.no_excluded", key=hk.get("exclude", ""))
+        if self.filter_mode == FILTER_TRAY:
+            return t("empty.no_tray")
         if self.all_items:
             return t("empty.all_excluded", key=hk.get("filter_excluded", ""))
         return t("empty.no_windows")
@@ -502,7 +658,7 @@ class Switcher(QWidget):
                       search_pos: bool = False) -> None:
         query = self.search.text()
         self._count_apps()
-        alive = {it.hwnd for it in self.all_items}
+        alive = {it.hwnd for it in self.all_items} | {it.hwnd for it in self.tray_items}
         self.marked &= alive
         self.grid.check_slot = bool(self.marked)
         base = self._base_items()
@@ -544,10 +700,7 @@ class Switcher(QWidget):
     def _refresh_keep(self, index: int) -> None:
         if not self.isVisible():
             return
-        bh = self.config.get("behavior")
-        items = winapi.enumerate_windows(bool(bh["show_minimized"]), bool(bh["show_untitled"]))
-        self.tracker.update(items)
-        self.all_items = sort_items(items, bh["sort_mode"], self.tracker)
+        self._collect()
         self._apply_filter(keep_index=index)
         # После закрытия окон меню заново центрируется по высоте
         self.update_geometry(self.screen(), recenter=True)
@@ -622,7 +775,14 @@ class Switcher(QWidget):
         h = min(chrome + content.height(), max(max_h, chrome + row_h))
         self.grid._update_scrollbar()
 
-        x = avail.left() + (avail.width() - w) // 2
+        if self._side_mode():
+            off = int(full.width() * max(0, min(40, int(self.config.get("behavior.side_offset_percent")))) / 100)
+            if self.config.get("behavior.side_position") == "left":
+                x = max(avail.left(), full.left() + off)
+            else:
+                x = min(avail.right() + 1 - w, full.right() + 1 - off - w)
+        else:
+            x = avail.left() + (avail.width() - w) // 2
         if recenter or self._anchor_top is None:
             y = avail.top() + (avail.height() - h) // 2
             self._anchor_top = y
@@ -630,6 +790,8 @@ class Switcher(QWidget):
             y = self._anchor_top
         y = max(avail.top(), min(y, avail.bottom() - h))
         self.setGeometry(QRect(x, y, w, h))
+        if self.isVisible():
+            self._place_side(screen)
 
     # --- клавиатура --------------------------------------------------------
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
@@ -712,6 +874,9 @@ class Switcher(QWidget):
             "toggle_hints": self.toggle_hints,
             "filter_favorites": lambda: self.toggle_filter(FILTER_FAVORITES),
             "filter_excluded": lambda: self.toggle_filter(FILTER_EXCLUDED),
+            "filter_tray": lambda: self.toggle_filter(FILTER_TRAY),
+            "tray_pin": lambda: self.toggle_tray_mark(self.tray_pinned),
+            "tray_menu": lambda: self.toggle_tray_mark(self.tray_menu),
             "mark": self.toggle_mark_current,
             "close": self.action_close,
             "close_all": self.action_close_all,
@@ -795,6 +960,8 @@ class Switcher(QWidget):
     def toggle_filter(self, mode: str) -> None:
         cur = self.grid.current_item()
         self.filter_mode = None if self.filter_mode == mode else mode
+        if mode == FILTER_TRAY:
+            self._collect_tray()
         self._refilter(keep_hwnd=cur.hwnd if cur and cur.hwnd > 0 else 0)
 
     # --- M5: отметки, закрытие, завершение процессов --------------------------
@@ -1219,6 +1386,7 @@ class Switcher(QWidget):
             self.notify.emit(t("error.passthrough_no_window"))
             return
         self.info.hide()
+        self._hide_side()
         self.passthrough = True
         self.setWindowOpacity(self._opacity())
         hwnd = int(self.winId())

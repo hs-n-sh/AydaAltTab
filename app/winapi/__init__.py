@@ -23,7 +23,13 @@ if IS_WINDOWS:
                           relaunch_as_admin, is_elevated, monitors, minimize, toggle_maximize, center_window, move_to_next_monitor, open_folder_of, file_properties, capture_window, get_layout, set_layout,
                           window_rect, set_click_through, set_backdrop, windows_build)
     from .icons import app_icon, window_icon  # noqa: F401
+    from .windows import thumb_register, thumb_unregister, thumb_source_size, thumb_update  # noqa: F401
+    from .tray import (enumerate_tray_apps, show_hidden_window, find_tray_icon,  # noqa: F401
+                       open_overflow, click_at, tray_button_names)
 else:
+    from .fake import (enumerate_tray_apps, show_hidden_window, find_tray_icon,  # noqa: F401
+                       open_overflow, click_at, tray_button_names, thumb_register,
+                       thumb_unregister, thumb_source_size, thumb_update)
     from .fake import (close_window, enumerate_windows, force_foreground,  # noqa: F401
                        foreground_window, get_placement, is_fullscreen, is_hung, is_minimized,
                        is_topmost, is_window, maximize, place_below, restore_minimized,
@@ -39,4 +45,4 @@ __all__ = ["WindowInfo", "IS_WINDOWS", "enumerate_windows", "window_icon", "forc
            "set_topmost", "place_below", "get_placement", "show_no_activate",
            "restore_minimized", "was_maximized", "maximize", "process_details", "launch",
            "app_icon", "list_processes", "processes_by_path", "kill_process", "is_admin",
-           "relaunch_as_admin"] + [n.strip() for n in "is_elevated, monitors, minimize, toggle_maximize, center_window, move_to_next_monitor, open_folder_of, file_properties, capture_window, window_rect, set_click_through, set_backdrop, windows_build, get_layout, set_layout".split(",")]
+           "relaunch_as_admin"] + [n.strip() for n in "is_elevated, monitors, minimize, toggle_maximize, center_window, move_to_next_monitor, open_folder_of, file_properties, capture_window, window_rect, set_click_through, set_backdrop, windows_build, get_layout, set_layout, enumerate_tray_apps, show_hidden_window, find_tray_icon, open_overflow, click_at, tray_button_names, thumb_register, thumb_unregister, thumb_source_size, thumb_update".split(",")]

@@ -39,6 +39,7 @@ def build_hints(hotkeys: dict, theme) -> list[Hint]:
         Hint("exclude", "★", black, pair("exclude", "unexclude"), t("hint.exclude")),
         Hint("filter_favorites", "★⌕", yellow, k("filter_favorites"), t("hint.filter_favorites")),
         Hint("filter_excluded", "★⌕", black, k("filter_excluded"), t("hint.filter_excluded")),
+        Hint("filter_tray", "▴", plain, triple("filter_tray", "tray_pin", "tray_menu"), t("hint.tray")),
         Hint("close", "✕", red, pair("close", "close_all"), t("hint.close")),
         Hint("kill", "⚡", red, pair("kill", "kill_all"), t("hint.kill")),
         Hint("mark", "☑", plain, k("mark"), t("hint.mark")),

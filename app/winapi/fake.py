@@ -299,3 +299,54 @@ def add_window(title: str, exe_path: str) -> int:
     _windows.append(WindowInfo(hwnd=hwnd, title=title, class_name="Fake", pid=5000 + hwnd,
                                exe_path=exe_path, create_time=float(hwnd), minimized=False, zorder=0))
     return hwnd
+
+
+# --- программы в трее и миниатюры (для проверок) ---------------------------------
+def enumerate_tray_apps(visible_pids, visible_apps):
+    from .types import WindowInfo
+    apps = [(9001, "Steam", r"C:\Program Files (x86)\Steam\steam.exe"),
+            (9002, "Telegram", r"C:\Users\u\AppData\Roaming\Telegram Desktop\TelegramTray.exe")]
+    return [WindowInfo(hwnd=h, title=tt, class_name="Hidden", pid=h, exe_path=p, create_time=float(h),
+                       zorder=10_000 + h, extra={"tray": True}) for h, tt, p in apps
+            if p.lower() not in visible_apps]
+
+
+def show_hidden_window(hwnd: int) -> bool:
+    calls.append(("show_hidden", hwnd))
+    return hwnd != 9001          # «Steam» не показывает окно — проверка запуска копии
+
+
+def find_tray_icon(wanted):
+    calls.append(("find_icon", tuple(wanted)))
+    return (10, 10, 30, 30) if any("telegram" in x for x in wanted) else None
+
+
+def open_overflow() -> bool:
+    calls.append(("overflow",))
+    return True
+
+
+def click_at(rect, right=True) -> None:
+    calls.append(("click", rect, right))
+
+
+def tray_button_names():
+    return ["Telegram", "Volume"]
+
+
+def thumb_register(dest_hwnd: int, src_hwnd: int):
+    calls.append(("thumb", src_hwnd))
+    return src_hwnd
+
+
+def thumb_unregister(h) -> None:
+    calls.append(("thumb_off", h))
+
+
+def thumb_source_size(h):
+    return (1280, 800)
+
+
+def thumb_update(h, rect) -> bool:
+    calls.append(("thumb_rect", h, rect))
+    return True

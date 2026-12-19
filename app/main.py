@@ -159,7 +159,8 @@ class AppController:
             self.settings_dialog.activateWindow()
             return
         self.hotkeys.unregister_all()
-        dlg = SettingsDialog(self.config, self.switcher.favorites, self.switcher.excluded, self.workspaces)
+        dlg = SettingsDialog(self.config, self.switcher.favorites, self.switcher.excluded, self.workspaces,
+                             tray_lists=(self.switcher.tray_pinned, self.switcher.tray_menu))
         dlg.profile_restore.connect(self.restore_profile)
         dlg.check_updates_requested.connect(lambda: self.updates.check(manual=True))
         self.settings_dialog = dlg

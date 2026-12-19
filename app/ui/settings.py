@@ -29,7 +29,8 @@ log = logging.getLogger("ayda.settings")
 
 # Порядок действий на вкладке «Клавиши»
 HOTKEY_ORDER = ("show", "show_back", "help", "info", "sort", "favorite", "unfavorite", "exclude",
-                "unexclude", "filter_favorites", "filter_excluded", "close", "close_all", "kill",
+                "unexclude", "filter_favorites", "filter_excluded", "filter_tray",
+                "tray_pin", "tray_menu", "close", "close_all", "kill",
                 "kill_all", "mark", "screenshot", "screenshot_file", "screenshots", "transparency",
                 "passthrough", "settings", "profile_save", "profile_open", "toggle_hints")
 
@@ -54,7 +55,8 @@ class SettingsDialog(QDialog):
     profile_restore = Signal(str)
     check_updates_requested = Signal()
 
-    def __init__(self, config: Config, favorites: AppList, excluded: AppList, workspaces=None, parent=None):
+    def __init__(self, config: Config, favorites: AppList, excluded: AppList, workspaces=None, parent=None,
+                 tray_lists: tuple[AppList, AppList] | None = None):
         super().__init__(parent)
         self.workspaces = workspaces
         self._ws_snapshot = read_json(paths.WORKSPACES_FILE, None)
@@ -64,6 +66,8 @@ class SettingsDialog(QDialog):
         self._snapshot = copy.deepcopy(config.data)
         self._fav_snapshot = copy.deepcopy(favorites.entries())
         self._exc_snapshot = copy.deepcopy(excluded.entries())
+        self.tray_pinned, self.tray_menu = tray_lists if tray_lists else (None, None)
+        self._tray_snaps = [(st, copy.deepcopy(st.entries())) for st in (self.tray_pinned, self.tray_menu) if st]
         self._loading = False
         self.setWindowTitle(f"{APP_NAME} — {t('settings.title')}")
         self.setMinimumSize(640, 560)
@@ -163,6 +167,12 @@ class SettingsDialog(QDialog):
             ("off", t("settings.numbering_off")), ("1-0", t("settings.numbering_10")),
             ("01-99", t("settings.numbering_99"))]))
         f.addRow(self._note(t("settings.numbering_note")))
+        f.addRow(t("settings.menu_mode"), self._combo("behavior.menu_mode", [
+            ("raise", t("settings.menu_mode_raise")), ("side", t("settings.menu_mode_side"))]))
+        f.addRow(t("settings.side_position"), self._combo("behavior.side_position", [
+            ("right", t("settings.side_right")), ("left", t("settings.side_left"))]))
+        f.addRow(t("settings.side_offset"), self._spin("behavior.side_offset_percent", 0, 40, 1, " %"))
+        f.addRow(self._note(t("settings.menu_mode_note")))
         f.addRow(self._check("behavior.hold_mode", t("settings.hold_mode")))
         f.addRow(self._note(t("settings.hold_mode_note")))
         f.addRow(self._check("behavior.replace_alt_tab", t("settings.replace_alt_tab")))
@@ -342,6 +352,26 @@ class SettingsDialog(QDialog):
         le.addLayout(r2)
         lay.addWidget(g_exc)
 
+        self.tray_lists: list[tuple[QListWidget, AppList]] = []
+        if self.tray_pinned is not None:
+            g_tray = QGroupBox(t("settings.tray_lists"))
+            lt = QHBoxLayout(g_tray)
+            for store, title in ((self.tray_pinned, t("settings.tray_pinned")),
+                                 (self.tray_menu, t("settings.tray_menu"))):
+                col = QVBoxLayout()
+                col.addWidget(QLabel(title))
+                lst = QListWidget()
+                col.addWidget(lst)
+                b = QPushButton(t("settings.remove"))
+                b.clicked.connect(lambda _=False, l=lst, s=store: self._remove_selected(l, s))
+                rb = QHBoxLayout()
+                rb.addStretch(1)
+                rb.addWidget(b)
+                col.addLayout(rb)
+                lt.addLayout(col)
+                self.tray_lists.append((lst, store))
+            lay.addWidget(g_tray)
+
         g_rules = QGroupBox(t("settings.rules"))
         lr = QVBoxLayout(g_rules)
         lr.addWidget(self._note(t("settings.rules_note")))
@@ -367,7 +397,7 @@ class SettingsDialog(QDialog):
         return w
 
     def _fill_lists(self) -> None:
-        for lst, store in ((self.fav_list, self.favorites), (self.exc_list, self.excluded)):
+        for lst, store in [(self.fav_list, self.favorites), (self.exc_list, self.excluded)] + self.tray_lists:
             lst.clear()
             for e in sorted(store.entries(), key=lambda e: e.added):
                 item = QListWidgetItem(f"{e.name or e.exe_name}  —  {e.exe_path}")
@@ -600,6 +630,9 @@ class SettingsDialog(QDialog):
         """«Отменить»: вернуть настройки и списки к состоянию при открытии окна."""
         self.config.data = copy.deepcopy(self._snapshot)
         for store, snap in ((self.favorites, self._fav_snapshot), (self.excluded, self._exc_snapshot)):
+            store._items = {e.id.lower(): e for e in copy.deepcopy(snap)}
+            store.save()
+        for store, snap in self._tray_snaps:
             store._items = {e.id.lower(): e for e in copy.deepcopy(snap)}
             store.save()
         if self.workspaces is not None:

@@ -17,7 +17,10 @@ if not defined PY (
     pause
     exit /b 1
 )
-if not exist lib\PySide6 (
+set "NEED="
+if not exist lib\PySide6 set "NEED=1"
+if not exist lib\comtypes set "NEED=1"
+if defined NEED (
     echo Installing dependencies into lib\ ...
     %PY% -m pip install --target lib -r requirements.txt || (pause & exit /b 1)
 )

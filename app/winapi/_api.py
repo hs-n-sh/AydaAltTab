@@ -336,3 +336,26 @@ UnhookWindowsHookEx = _f(user32, "UnhookWindowsHookEx", wt.BOOL, wt.HHOOK)
 GetMessageW = _f(user32, "GetMessageW", wt.BOOL, ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT)
 PostThreadMessageW = _f(user32, "PostThreadMessageW", wt.BOOL, wt.DWORD, wt.UINT, wt.WPARAM, wt.LPARAM)
 GetModuleHandleW = _f(kernel32, "GetModuleHandleW", wt.HMODULE, wt.LPCWSTR)
+
+
+# --- трей и мышь (программы в трее) -------------------------------------------
+FindWindowExW = _f(user32, "FindWindowExW", wt.HWND, wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR)
+GetCursorPos = _f(user32, "GetCursorPos", wt.BOOL, ctypes.POINTER(wt.POINT))
+SetCursorPos = _f(user32, "SetCursorPos", wt.BOOL, ctypes.c_int, ctypes.c_int)
+mouse_event = _f(user32, "mouse_event", None, wt.DWORD, wt.DWORD, wt.DWORD, wt.DWORD, ULONG_PTR)
+
+# --- миниатюры окон DWM (режим «меню сбоку») ----------------------------------
+class DWM_THUMBNAIL_PROPERTIES(ctypes.Structure):
+    _fields_ = [("dwFlags", wt.DWORD), ("rcDestination", RECT), ("rcSource", RECT),
+                ("opacity", ctypes.c_ubyte), ("fVisible", wt.BOOL), ("fSourceClientAreaOnly", wt.BOOL)]
+
+
+DWM_TNP_RECTDESTINATION, DWM_TNP_OPACITY, DWM_TNP_VISIBLE, DWM_TNP_SOURCECLIENTAREAONLY = 0x1, 0x4, 0x8, 0x10
+HTHUMBNAIL = ctypes.c_void_p
+DwmRegisterThumbnail = _f(dwmapi, "DwmRegisterThumbnail", ctypes.c_long, wt.HWND, wt.HWND,
+                          ctypes.POINTER(HTHUMBNAIL))
+DwmUnregisterThumbnail = _f(dwmapi, "DwmUnregisterThumbnail", ctypes.c_long, HTHUMBNAIL)
+DwmUpdateThumbnailProperties = _f(dwmapi, "DwmUpdateThumbnailProperties", ctypes.c_long, HTHUMBNAIL,
+                                  ctypes.POINTER(DWM_THUMBNAIL_PROPERTIES))
+DwmQueryThumbnailSourceSize = _f(dwmapi, "DwmQueryThumbnailSourceSize", ctypes.c_long, HTHUMBNAIL,
+                                 ctypes.POINTER(wt.SIZE))
