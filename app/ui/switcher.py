@@ -69,6 +69,7 @@ class Switcher(QWidget):
         self.passthrough = False        # режим Ctrl+F12
         self._digits = ""               # первая цифра номера в режиме 01–99 (ждём вторую)
         self.workspaces = None          # WorkspaceManager (задаёт AppController)
+        self.hold_active = False        # режим удержания: ждём отпускания модификатора
         self._translucent = False       # режим F11 (не запоминается)
         self._backdrop = "none"         # фон меню из настроек
         self._backdrop_on = False       # фон включён на окне (размытие / Acrylic / Mica)
@@ -362,7 +363,16 @@ class Switcher(QWidget):
         else:
             self.notify.emit(t("error.launch_failed", name=entry.name or entry.exe_name))
 
+    def hold_released(self) -> None:
+        """Отпущен модификатор (режим удержания или Alt+Tab) — переключиться на выбранное окно."""
+        if not self.hold_active:
+            return
+        self.hold_active = False
+        if self.isVisible() and not self._modal and not self.passthrough:
+            self.activate_current()
+
     def hideEvent(self, event):  # noqa: N802
+        self.hold_active = False
         # Страховка: при любом скрытии меню окна возвращаются на место
         self.preview.end_cancel()
         self.info.hide()
@@ -461,6 +471,7 @@ class Switcher(QWidget):
         self.grid.set_items(items, idx)
 
     def _on_search(self, _text: str) -> None:
+        self.hold_active = False  # начали искать — переключаемся только по Enter
         cur = self.grid.current_item()
         self._apply_filter(select_hwnd=cur.hwnd if cur else 0)
         if self.isVisible():

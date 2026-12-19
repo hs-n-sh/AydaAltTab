@@ -241,5 +241,19 @@
   "settings.numbering_10": "1–9, 0 (ten rows)",
   "settings.numbering_99": "01–99 (two digits)",
   "settings.numbering_note": "A digit (or two digits) picks a row on the current page and switches to that window right away. To search by PID with numbering on, type “#”, e.g. #1234.",
-  "profiles.replace_confirm": "Profile “{name}” already exists. Replace it with the current windows?"
+  "profiles.replace_confirm": "Profile “{name}” already exists. Replace it with the current windows?",
+  "error.hook_failed": "Could not enable keyboard interception — hold mode and Alt+Tab replacement do not work",
+  "updates.available": "A new version {version} is available",
+  "updates.available_open": "A new version {version} is available. Open the download page?",
+  "updates.up_to_date": "You have the latest version ({version})",
+  "updates.failed": "Could not check for updates:\n{error}",
+  "updates.tray_item": "Download version {version}…",
+  "settings.hold_mode": "Hold mode",
+  "settings.hold_mode_note": "The menu stays open while the hotkey modifier is held (e.g. Win in Win+End); pressing the key again moves to the next row; releasing the modifier switches to the selected window. As with Alt+Tab, the cursor starts on the next window. If you start searching, only Enter switches.",
+  "settings.replace_alt_tab": "Replace Alt+Tab with this menu",
+  "settings.replace_alt_tab_note": "Alt+Tab and Alt+Shift+Tab open this menu instead of the system one; releasing Alt switches. While a program running as administrator is active, Windows does not let Alt+Tab be intercepted — restart AydaAltTab as administrator (tray menu) for that.",
+  "settings.check_updates": "Check for updates (once a day)",
+  "settings.check_now": "Check now",
+  "settings.check_updates_note": "The program only reports a new version on GitHub and opens the download page; it downloads nothing by itself.",
+  "updates.no_releases": "There are no releases on GitHub yet — no updates"
 }

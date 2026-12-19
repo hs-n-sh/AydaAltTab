@@ -51,6 +51,7 @@ class SettingsDialog(QDialog):
     lists_changed = Signal()    # изменены избранное / исключённые
     exit_requested = Signal()
     profile_restore = Signal(str)
+    check_updates_requested = Signal()
 
     def __init__(self, config: Config, favorites: AppList, excluded: AppList, workspaces=None, parent=None):
         super().__init__(parent)
@@ -161,6 +162,10 @@ class SettingsDialog(QDialog):
             ("off", t("settings.numbering_off")), ("1-0", t("settings.numbering_10")),
             ("01-99", t("settings.numbering_99"))]))
         f.addRow(self._note(t("settings.numbering_note")))
+        f.addRow(self._check("behavior.hold_mode", t("settings.hold_mode")))
+        f.addRow(self._note(t("settings.hold_mode_note")))
+        f.addRow(self._check("behavior.replace_alt_tab", t("settings.replace_alt_tab")))
+        f.addRow(self._note(t("settings.replace_alt_tab_note")))
         f.addRow(self._check("behavior.close_on_focus_loss", t("settings.close_on_focus_loss")))
         f.addRow(self._check("behavior.show_minimized", t("settings.show_minimized")))
         f.addRow(self._check("behavior.show_untitled", t("settings.show_untitled")))
@@ -508,6 +513,13 @@ class SettingsDialog(QDialog):
             b.clicked.connect(lambda _c=False, p=target: QDesktopServices.openUrl(QUrl.fromLocalFile(str(p))))
             lay.addWidget(b)
         lay.addWidget(self._check("system.debug_log", t("settings.debug_log")))
+        upd = QHBoxLayout()
+        upd.addWidget(self._check("system.check_updates", t("settings.check_updates")), 1)
+        b_upd = QPushButton(t("settings.check_now"))
+        b_upd.clicked.connect(self.check_updates_requested)
+        upd.addWidget(b_upd)
+        lay.addLayout(upd)
+        lay.addWidget(self._note(t("settings.check_updates_note")))
         for text, fn in ((t("settings.export"), self._export), (t("settings.import"), self._import)):
             b = QPushButton(text)
             b.clicked.connect(fn)

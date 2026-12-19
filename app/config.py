@@ -92,6 +92,9 @@ DEFAULTS: dict[str, Any] = {
         "sort_mode": "taskbar",
         "confirm_kill": True,
         "confirm_group": True,
+        # Режим удержания: отпускание модификатора горячей клавиши — переключение
+        "hold_mode": False,
+        # Заменить системный Alt+Tab этим меню (низкоуровневый хук клавиатуры)
         "replace_alt_tab": False,
     },
     # Правила исключений (см. app/rules.py)
