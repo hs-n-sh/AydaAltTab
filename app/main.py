@@ -241,7 +241,8 @@ class AppController:
     def save_profile_from_tray(self) -> None:
         from .ui.profiles_menu import ask_profile_name
         items = self.switcher.windows_for_profile()
-        name = ask_profile_name(None, self.workspaces.unique_name(t("profiles.default_name")), len(items))
+        name = ask_profile_name(None, self.workspaces.unique_name(t("profiles.default_name")), len(items),
+                                self.workspaces.names())
         if name:
             ws = self.workspaces.save_from(name, items)
             self.notify(t("profiles.saved", name=name, n=len(ws.windows)))

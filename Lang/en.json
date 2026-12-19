@@ -240,5 +240,6 @@
   "settings.numbering_off": "Off",
   "settings.numbering_10": "1–9, 0 (ten rows)",
   "settings.numbering_99": "01–99 (two digits)",
-  "settings.numbering_note": "A digit (or two digits) picks a row on the current page and switches to that window right away. To search by PID with numbering on, type “#”, e.g. #1234."
+  "settings.numbering_note": "A digit (or two digits) picks a row on the current page and switches to that window right away. To search by PID with numbering on, type “#”, e.g. #1234.",
+  "profiles.replace_confirm": "Profile “{name}” already exists. Replace it with the current windows?"
 }

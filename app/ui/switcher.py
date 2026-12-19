@@ -1001,7 +1001,8 @@ class Switcher(QWidget):
         self.preview.end_cancel()
         self._modal = True
         try:
-            name = ask_profile_name(self, self.workspaces.unique_name(t("profiles.default_name")), len(items))
+            name = ask_profile_name(self, self.workspaces.unique_name(t("profiles.default_name")), len(items),
+                                    self.workspaces.names())
         finally:
             self._modal = False
         if self.isVisible():
