@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Окно настроек (F12 или меню трея). Изменения применяются сразу; «Отменить»
+"""Окно настроек (F11 или меню трея). Изменения применяются сразу; «Отменить»
 возвращает всё, как было при открытии окна, включая списки."""
 from __future__ import annotations
 
@@ -28,9 +28,10 @@ from ..theme import list_custom_themes
 log = logging.getLogger("ayda.settings")
 
 # Порядок действий на вкладке «Клавиши»
-HOTKEY_ORDER = ("show", "show_back", "info", "help", "sort", "favorite", "exclude",
-                "filter_favorites", "filter_excluded", "close", "close_all", "kill", "kill_all",
-                "mark", "screenshots", "transparency", "passthrough", "settings")
+HOTKEY_ORDER = ("show", "show_back", "help", "info", "sort", "favorite", "unfavorite", "exclude",
+                "unexclude", "filter_favorites", "filter_excluded", "close", "close_all", "kill",
+                "kill_all", "mark", "screenshot", "screenshot_file", "screenshots", "transparency",
+                "passthrough", "settings", "profile_save", "profile_open", "toggle_hints")
 
 
 def _key_to_text(seq: QKeySequence) -> str:
@@ -51,6 +52,7 @@ class SettingsDialog(QDialog):
     lists_changed = Signal()    # изменены избранное / исключённые
     exit_requested = Signal()
     profile_restore = Signal(str)
+    check_updates_requested = Signal()
 
     def __init__(self, config: Config, favorites: AppList, excluded: AppList, workspaces=None, parent=None):
         super().__init__(parent)
@@ -155,12 +157,16 @@ class SettingsDialog(QDialog):
             ("cursor", t("settings.screen_cursor")), ("active", t("settings.screen_active")),
             ("primary", t("settings.screen_primary"))]))
         f.addRow(t("settings.sort_mode"), self._combo("behavior.sort_mode", [
-            ("taskbar", t("sort.taskbar")), ("start_asc", t("sort.start_asc")),
+            ("start_asc", t("sort.start_asc")),
             ("start_desc", t("sort.start_desc"))]))
         f.addRow(t("settings.numbering"), self._combo("behavior.row_numbering", [
             ("off", t("settings.numbering_off")), ("1-0", t("settings.numbering_10")),
             ("01-99", t("settings.numbering_99"))]))
         f.addRow(self._note(t("settings.numbering_note")))
+        f.addRow(self._check("behavior.hold_mode", t("settings.hold_mode")))
+        f.addRow(self._note(t("settings.hold_mode_note")))
+        f.addRow(self._check("behavior.replace_alt_tab", t("settings.replace_alt_tab")))
+        f.addRow(self._note(t("settings.replace_alt_tab_note")))
         f.addRow(self._check("behavior.close_on_focus_loss", t("settings.close_on_focus_loss")))
         f.addRow(self._check("behavior.show_minimized", t("settings.show_minimized")))
         f.addRow(self._check("behavior.show_untitled", t("settings.show_untitled")))
@@ -262,11 +268,13 @@ class SettingsDialog(QDialog):
         f.addRow(t("settings.icon_size"), self._spin("appearance.icon_size", 16, 48, 2, " px"))
         f.addRow(t("settings.column_width"), self._spin("appearance.column_width_percent", 15, 50, suffix=" %"))
         f.addRow(t("settings.max_height"), self._spin("appearance.max_height_percent", 30, 95, 5, " %"))
+        f.addRow(t("settings.columns"), self._combo("appearance.columns", [
+            (2, t("settings.columns_two")), (1, t("settings.columns_one"))]))
         f.addRow(t("settings.max_rows"), self._spin("appearance.max_rows_per_column", 0, 60,
                                                     special=t("settings.max_rows_auto")))
         f.addRow(self._check("appearance.show_exe", t("settings.show_exe")))
-        f.addRow(t("settings.hints"), self._combo("appearance.hints", [
-            ("all", t("settings.hints_all")), ("hidden", t("settings.hints_hidden"))]))
+        f.addRow(self._check("appearance.show_hints", t("settings.show_hints")))
+        f.addRow(self._note(t("settings.show_hints_note")))
         return self._page(w)
 
     def _show_accent(self) -> None:
@@ -508,6 +516,13 @@ class SettingsDialog(QDialog):
             b.clicked.connect(lambda _c=False, p=target: QDesktopServices.openUrl(QUrl.fromLocalFile(str(p))))
             lay.addWidget(b)
         lay.addWidget(self._check("system.debug_log", t("settings.debug_log")))
+        upd = QHBoxLayout()
+        upd.addWidget(self._check("system.check_updates", t("settings.check_updates")), 1)
+        b_upd = QPushButton(t("settings.check_now"))
+        b_upd.clicked.connect(self.check_updates_requested)
+        upd.addWidget(b_upd)
+        lay.addLayout(upd)
+        lay.addWidget(self._note(t("settings.check_updates_note")))
         for text, fn in ((t("settings.export"), self._export), (t("settings.import"), self._import)):
             b = QPushButton(text)
             b.clicked.connect(fn)

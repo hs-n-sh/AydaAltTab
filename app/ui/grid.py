@@ -53,6 +53,10 @@ class WindowGrid(QWidget):
         self.check_slot = False
         # Нумерация строк: off | 1-0 | 01-99 (номера — на текущей странице)
         self.numbering = "off"
+        # Столбцов не больше (1 или 2); force_two — два столбца даже при n <= max_rows
+        # (в один столбец строки не помещаются из-за переноса строки подсказок)
+        self.max_columns = self.MAX_COLUMNS
+        self.force_two = False
         self.setFont(font)
         self._small = QFont(font)
         self._small.setPointSizeF(max(6.0, font.pointSizeF() * 0.9))
@@ -77,14 +81,16 @@ class WindowGrid(QWidget):
     def layout_info(self) -> tuple[int, int, bool]:
         """(столбцов, строк в столбце, нужна прокрутка)."""
         n, r = len(self.items), max(1, self.max_rows)
-        if n <= r:
+        if self.max_columns <= 1:
+            return (1, max(n, 1), False) if n <= r else (1, r, True)
+        if n <= r and not (self.force_two and n > 1):
             return 1, max(n, 1), False
-        if n <= r * self.MAX_COLUMNS:
+        if n <= r * 2:
             return 2, math.ceil(n / 2), False
         return 2, r, True
 
     def needs_scroll(self, n: int, rows: int) -> bool:
-        return n > max(1, rows) * self.MAX_COLUMNS
+        return n > max(1, rows) * max(1, self.max_columns)
 
     def content_size(self) -> QSize:
         cols, per_col, scroll = self.layout_info()
@@ -103,8 +109,9 @@ class WindowGrid(QWidget):
         self.set_current(current if items else -1, force=True)
 
     def set_current(self, index: int, force: bool = False) -> None:
-        if self.items:
-            index = max(0, min(index, len(self.items) - 1))
+        """index = -1 — курсор в строке поиска (ни одна строка не выбрана)."""
+        if self.items and index >= 0:
+            index = min(index, len(self.items) - 1)
         else:
             index = -1
         changed = index != self.current
@@ -123,10 +130,18 @@ class WindowGrid(QWidget):
             return
         cols, per_col, _scroll = self.layout_info()
         n, i = len(self.items), self.current
+        if i < 0:
+            # Из строки поиска: вниз — первая строка, вверх — последняя
+            if kind in ("down", "next", "right", "pagedown", "home"):
+                self.set_current(0)
+            elif kind in ("up", "prev", "left", "pageup", "end"):
+                self.set_current(n - 1)
+            return
         if kind == "down":
-            i += 1
+            # Движение по кругу через строку поиска
+            i = -1 if i >= n - 1 else i + 1
         elif kind == "up":
-            i -= 1
+            i -= 1          # с первой строки — в строку поиска (-1)
         elif kind == "next":       # с переходом по кругу (повтор горячей клавиши)
             i = (i + 1) % n
         elif kind == "prev":
@@ -138,7 +153,7 @@ class WindowGrid(QWidget):
         elif kind == "pagedown":
             i += cols * per_col
         elif kind == "pageup":
-            i -= cols * per_col
+            i = max(0, i - cols * per_col)
         elif kind == "home":
             i = 0
         elif kind == "end":
@@ -261,6 +276,13 @@ class WindowGrid(QWidget):
     def _paint_row(self, p: QPainter, r: QRect, it: WindowInfo, selected: bool, hovered: bool,
                    number: int = 0) -> None:
         th = self.theme
+        # Окна одной программы — общим оттенком (соседние группы чередуются)
+        if it.extra.get("group_size", 1) > 1:
+            shade = QColor(th.accent)
+            shade.setAlpha(12 if it.extra.get("group", 0) % 2 == 0 else 26)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(shade)
+            p.drawRect(r.adjusted(0, 0, 0, 0))
         if selected or hovered:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(th.selection if selected else th.hover)

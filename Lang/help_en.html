@@ -1,15 +1,16 @@
 <h2>Opening the menu</h2>
-<p>{hk:show} opens the menu. Pressing it again while the menu is open moves to the next row,
-{hk:show_back} to the previous one. The menu closes after switching, on Esc or on a click outside.</p>
+<p>{hk:show} opens the menu; the cursor starts on the previous application (the window that was active before the current one).
+Pressing it again while the menu is open moves to the next row, {hk:show_back} to the previous one.
+The menu closes after switching, on Esc or on a click outside.</p>
 
 <h2>Navigation</h2>
 <table>
-<tr><td>↑ ↓</td><td>previous / next row</td></tr>
+<tr><td>↑ ↓</td><td>previous / next row; wraps around through the search box: ↓ on the last row goes to the search box, ↓ again to the first row; ↑ on the first row goes to the search box, ↑ again to the last row</td></tr>
 <tr><td>← →</td><td>other column (when there are two)</td></tr>
 <tr><td>PgUp PgDn, Home End</td><td>page, start and end of the list (Home/End with an empty search)</td></tr>
 <tr><td>Tab, Shift+Tab</td><td>next / previous row, wrapping around</td></tr>
-<tr><td>Digits</td><td>with row numbering on (F12 → General) — switch to the row with that number; search by PID with #</td></tr>
-<tr><td>Enter, double-click</td><td>switch to the window; start a program that is not running</td></tr>
+<tr><td>Digits</td><td>with row numbering on (settings → General) — switch to the row with that number; search by PID with #</td></tr>
+<tr><td>Enter, double-click</td><td>switch to the window; start a program that is not running. Enter in the search box — the first match</td></tr>
 <tr><td>Esc</td><td>hide details → clear search → clear marks → close the menu (everything is restored)</td></tr>
 </table>
 <p>When the cursor rests on a row for half a second, that window is shown on top of the others
@@ -17,25 +18,25 @@ without being activated. A minimized window is restored for that time.</p>
 
 <h2>Actions</h2>
 <table>
-<tr><td>{hk:info}</td><td>window details (again or Esc to hide)</td></tr>
 <tr><td>{hk:help}</td><td>this help</td></tr>
-<tr><td>{hk:sort}</td><td>sort order: taskbar → oldest first → newest first</td></tr>
-<tr><td>{hk:favorite}</td><td>add the program to favorites (yellow star) or remove it</td></tr>
-<tr><td>{hk:exclude}</td><td>exclude the program from the list (black star) or bring it back</td></tr>
-<tr><td>{hk:filter_favorites}</td><td>favorites only, including programs that are not running (at the bottom)</td></tr>
+<tr><td>{hk:info}</td><td>window details (again or Esc to hide)</td></tr>
+<tr><td>{hk:sort}</td><td>sorting: earliest first → latest first (windows of one program stay together and share a tint)</td></tr>
+<tr><td>{hk:favorite} / {hk:unfavorite}</td><td>add the program to favorites (yellow star) / remove from favorites</td></tr>
+<tr><td>{hk:exclude} / {hk:unexclude}</td><td>add to excluded (black star) / remove from excluded</td></tr>
+<tr><td>{hk:filter_favorites}</td><td>favorites only, with programs that are not running (at the bottom)</td></tr>
 <tr><td>{hk:filter_excluded}</td><td>excluded only</td></tr>
-<tr><td>{hk:close}</td><td>close the window (or all marked ones)</td></tr>
-<tr><td>{hk:close_all}</td><td>close all windows of this program</td></tr>
-<tr><td>{hk:kill}</td><td>terminate the process (or the processes of the marked rows)</td></tr>
-<tr><td>{hk:kill_all}</td><td>terminate all processes of this program</td></tr>
-<tr><td>{hk:mark}, Space, Ctrl+click</td><td>mark a row; with marks only closing and terminating work</td></tr>
-<tr><td>{hk:screenshots}</td><td>screenshots folder</td></tr>
-<tr><td>{hk:transparency}</td><td>translucent menu</td></tr>
-<tr><td>{hk:passthrough}</td><td>work in the window under the menu</td></tr>
+<tr><td>{hk:close} / {hk:close_all}</td><td>close the window (or all marked) / all windows of this program</td></tr>
+<tr><td>{hk:kill} / {hk:kill_all}</td><td>kill the process (or processes of marked rows) / all processes of this program</td></tr>
+<tr><td>{hk:mark}, Space, Ctrl+click</td><td>mark a row; with marks only closing and killing work</td></tr>
+<tr><td>{hk:screenshot} / {hk:screenshot_file} / {hk:screenshots}</td><td>window screenshot to clipboard / to file / screenshots folder</td></tr>
+<tr><td>{hk:transparency} / {hk:passthrough}</td><td>translucent menu / work in the window under the menu</td></tr>
 <tr><td>{hk:settings}</td><td>settings</td></tr>
+<tr><td>{hk:profile_save} / {hk:profile_open}</td><td>save profile / open profile</td></tr>
+<tr><td>{hk:toggle_hints}</td><td>show / hide the hint bar above the search box</td></tr>
 </table>
-<p>The icons above the search box can be clicked too. The middle mouse button closes a window. The right mouse button, the Menu key or Shift+F10 open the row's context menu (minimize, maximize, always on top, move to another monitor, center, copy, folder, properties, window screenshot).</p>
-<p>Profiles (tray → “Profiles”, right-click a row → “Profiles”) save programs and window positions and restore them in one click.</p>
+<p>The icons above the search box can be clicked too. The middle mouse button closes a window. The right mouse button, the Menu key or Shift+F10 open the row's context menu (minimize, maximize, always on top, move to another monitor, center, copy, folder, properties, window screenshot, profiles).</p>
+<p>Hold mode and Alt+Tab replacement (settings → General): the menu stays open while the modifier (Win, Alt) is held; releasing it switches to the selected window.</p>
+<p>Profiles (tray → “Profiles”, right-click a row → “Profiles”, {hk:profile_save} / {hk:profile_open}) save programs and window positions and restore them in one click.</p>
 <p>Search is fuzzy: type letters in order, first letters of words (vsc), transliterated text or text in the other keyboard layout.</p>
 
 <h2>Search</h2>

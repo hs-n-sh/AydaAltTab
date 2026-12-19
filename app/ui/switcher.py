@@ -11,7 +11,7 @@ import ntpath
 
 from PySide6.QtCore import QPoint, QUrl
 from PySide6.QtGui import QAction, QDesktopServices
-from PySide6.QtWidgets import QLabel, QLineEdit, QMenu, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QLineEdit, QMenu, QToolTip, QVBoxLayout, QWidget
 
 from .. import actions, keys, paths, winapi
 from ..config import Config, read_json, write_json_atomic
@@ -50,8 +50,7 @@ class Switcher(QWidget):
         self.config = config
         self.theme = theme
         self.tracker = OrderTracker()
-        self.tracker.load_json(read_json(paths.ORDER_FILE, {}))
-        self._order_saved = self.tracker.to_json()
+        self._hints_shown = True        # строка подсказок в этом открытии меню (F12)
         self.favorites = AppList(paths.FAVORITES_FILE)
         self.favorites.load()
         self.excluded = AppList(paths.EXCLUDED_FILE)
@@ -69,6 +68,7 @@ class Switcher(QWidget):
         self.passthrough = False        # режим Ctrl+F12
         self._digits = ""               # первая цифра номера в режиме 01–99 (ждём вторую)
         self.workspaces = None          # WorkspaceManager (задаёт AppController)
+        self.hold_active = False        # режим удержания: ждём отпускания модификатора
         self._translucent = False       # режим F11 (не запоминается)
         self._backdrop = "none"         # фон меню из настроек
         self._backdrop_on = False       # фон включён на окне (размытие / Acrylic / Mica)
@@ -133,13 +133,14 @@ class Switcher(QWidget):
         self.grid.set_font(self.ui_font)
         self.grid.icon_size = max(12, min(64, int(ap["icon_size"])))
         self.grid.show_exe = bool(ap["show_exe"])
-        self.search.setPlaceholderText(t("search.placeholder"))
+        self._update_placeholder()
         self._icons.clear()
         self._local_keys = keys.build_local_map(self.config.get("hotkeys"))
         self._rules = compile_rules(self.config.get("exclusion_rules"))
         self.preview.delay_ms = max(0, min(5000, int(bh["preview_delay_ms"])))
         self.preview.skip_fullscreen = bool(bh["preview_skip_fullscreen"])
         self.preview.restore_minimized = bool(bh["preview_restore_minimized"])
+        self.grid.max_columns = 1 if int(ap.get("columns", 2)) == 1 else 2
         numbering = bh.get("row_numbering", "off")
         self.grid.numbering = numbering if numbering in ("off", "1-0", "01-99") else "off"
         self._clear_digits()
@@ -191,14 +192,16 @@ class Switcher(QWidget):
         self.hints.theme = theme
         self.grid.theme = theme
         self.hints.set_hints(build_hints(self.config.get("hotkeys"), theme))
-        hint_mode = self.config.get("appearance.hints")
-        self.hints.setVisible(hint_mode != "hidden")
+        self.hints.setVisible(self._hints_shown)
+        self._update_placeholder()
         th = theme
         self.search.setStyleSheet(
             f"QLineEdit {{ background: {th.search_bg.name()}; color: {th.text.name()};"
             f" border: 1px solid {th.search_border.name()}; border-radius: 6px; padding: 4px 8px;"
             f" selection-background-color: {th.accent.name()}; }}"
-            f"QLineEdit:focus {{ border: 1px solid {th.accent.name()}; }}")
+            f"QLineEdit:focus {{ border: 1px solid {th.accent.name()}; }}"
+            # Курсор в строке поиска (ни одна строка не выбрана) — рамка заметнее
+            f"QLineEdit[onsearch=\"true\"] {{ border: 2px solid {th.accent.name()}; padding: 3px 7px; }}")
         self.status.setStyleSheet(f"color: {th.text_dim.name()}; background: transparent;")
         self.info.setStyleSheet(f"QLabel {{ background: {th.search_bg.name()}; color: {th.text.name()};"
                                 f" border: 1px solid {th.border.name()}; }}")
@@ -269,7 +272,16 @@ class Switcher(QWidget):
         return int(self.winId()) if self.isVisible() else 0
 
     def _on_current_changed(self, index: int) -> None:
+        # Подсказка мыши относится к строке под мышью — при смене курсора убираем её
+        QToolTip.hideText()
+        on_search = index < 0
+        if bool(self.search.property("onsearch")) != on_search:
+            self.search.setProperty("onsearch", on_search)
+            self.search.style().unpolish(self.search)
+            self.search.style().polish(self.search)
         it = self.grid.current_item()
+        if self.isVisible() and it is None:
+            self.preview.schedule(0)
         if self.isVisible() and it is not None:
             self.preview.schedule(it.hwnd if it.hwnd > 0 else 0)
         if self.info.isVisible():
@@ -302,9 +314,18 @@ class Switcher(QWidget):
         self.marked.clear()
         self._translucent = False
         self.setWindowOpacity(1.0)
-        self.reload(select_hwnd=self.prev_foreground)
-        if back and self.grid.items:
-            self.grid.move("prev")
+        # Строка подсказок: всегда или только после F12 в этом открытии
+        self._hints_shown = bool(self.config.get("appearance.show_hints"))
+        self.hints.setVisible(self._hints_shown)
+        self._update_placeholder()
+        if back:
+            self.reload(select_hwnd=self.prev_foreground)
+            if self.grid.items:
+                self.grid.move("prev")
+        else:
+            # Курсор — на предыдущем приложении (окно, активное до текущего)
+            self.reload()
+            self.grid.set_current(self._previous_index(), force=True)
         self._anchor_top = None
         self.update_geometry(screen, recenter=True)
         self.show()
@@ -319,6 +340,35 @@ class Switcher(QWidget):
             QTimer.singleShot(0, lambda: winapi.foreground_window() == hwnd
                               or winapi.force_foreground(hwnd, restore=False))
 
+    def _previous_index(self) -> int:
+        """Строка окна, бывшего активным перед текущим (ближайшее в z-порядке)."""
+        best, best_z = -1, None
+        for i, it in enumerate(self.grid.items):
+            if it.hwnd <= 0 or it.hwnd == self.prev_foreground:
+                continue
+            if best_z is None or it.zorder < best_z:
+                best, best_z = i, it.zorder
+        if best >= 0:
+            return best
+        cur = next((i for i, it in enumerate(self.grid.items) if it.hwnd == self.prev_foreground), 0)
+        return cur if self.grid.items else -1
+
+    def _update_placeholder(self) -> None:
+        key = self.config.get("hotkeys.toggle_hints") or ""
+        text = t("search.placeholder")
+        if key:
+            text = t("search.placeholder_hints", key=key,
+                     what=t("search.hints_hide") if self._hints_shown else t("search.hints_show")) + text
+        self.search.setPlaceholderText(text)
+
+    def toggle_hints(self) -> None:
+        """F12: показать / скрыть строку подсказок (до следующего открытия меню)."""
+        self._hints_shown = not self._hints_shown
+        self.hints.setVisible(self._hints_shown)
+        self._update_placeholder()
+        if self.isVisible():
+            self.update_geometry(self.screen(), recenter=False)
+
     def dismiss(self, restore_focus: bool) -> None:
         if not self.isVisible():
             return
@@ -328,6 +378,9 @@ class Switcher(QWidget):
             winapi.force_foreground(self.prev_foreground, restore=False)
 
     def activate_current(self) -> None:
+        if self.grid.current < 0 and self.grid.items:
+            # Enter в строке поиска — первая найденная строка
+            self.grid.set_current(0)
         it = self.grid.current_item()
         if it is None:
             return
@@ -362,22 +415,24 @@ class Switcher(QWidget):
         else:
             self.notify.emit(t("error.launch_failed", name=entry.name or entry.exe_name))
 
+    def hold_released(self) -> None:
+        """Отпущен модификатор (режим удержания или Alt+Tab) — переключиться на выбранное окно."""
+        if not self.hold_active:
+            return
+        self.hold_active = False
+        if self.isVisible() and not self._modal and not self.passthrough:
+            self.activate_current()
+
     def hideEvent(self, event):  # noqa: N802
+        self.hold_active = False
         # Страховка: при любом скрытии меню окна возвращаются на место
         self.preview.end_cancel()
         self.info.hide()
         if self.passthrough:
             self._passthrough_off()
-        self._save_order()
         super().hideEvent(event)
         if self._backdrop_pending:
             QTimer.singleShot(0, lambda: self._set_backdrop_mode(self._backdrop))
-
-    def _save_order(self) -> None:
-        data = self.tracker.to_json()
-        if data != self._order_saved:
-            write_json_atomic(paths.ORDER_FILE, data)
-            self._order_saved = data
 
     # --- данные ------------------------------------------------------------
     def reload(self, select_hwnd: int = 0) -> None:
@@ -443,7 +498,8 @@ class Switcher(QWidget):
             return t("empty.all_excluded", key=hk.get("filter_excluded", ""))
         return t("empty.no_windows")
 
-    def _apply_filter(self, select_hwnd: int = 0, keep_index: int | None = None) -> None:
+    def _apply_filter(self, select_hwnd: int = 0, keep_index: int | None = None,
+                      search_pos: bool = False) -> None:
         query = self.search.text()
         self._count_apps()
         alive = {it.hwnd for it in self.all_items}
@@ -454,15 +510,24 @@ class Switcher(QWidget):
         self.grid.empty_text = self._empty_text(base, query)
         self._update_status()
         idx = 0
-        if select_hwnd:
+        if search_pos:
+            idx = -1
+        elif select_hwnd:
             idx = next((i for i, it in enumerate(items) if it.hwnd == select_hwnd), 0)
         elif keep_index is not None:
             idx = keep_index
         self.grid.set_items(items, idx)
 
-    def _on_search(self, _text: str) -> None:
-        cur = self.grid.current_item()
-        self._apply_filter(select_hwnd=cur.hwnd if cur else 0)
+    def _on_search(self, text: str) -> None:
+        self.hold_active = False  # начали искать — переключаемся только по Enter
+        if text:
+            # Пока набирается запрос, курсор в строке поиска: ↓ — первая строка, ↑ — последняя
+            self._apply_filter(search_pos=True)
+        else:
+            cur = self.grid.current_item()
+            self._apply_filter(select_hwnd=cur.hwnd if cur else 0)
+            if cur is None:
+                self.grid.set_current(self._previous_index(), force=True)
         if self.isVisible():
             self.update_geometry(self.screen(), recenter=False)
 
@@ -484,7 +549,8 @@ class Switcher(QWidget):
         self.tracker.update(items)
         self.all_items = sort_items(items, bh["sort_mode"], self.tracker)
         self._apply_filter(keep_index=index)
-        self.update_geometry(self.screen(), recenter=False)
+        # После закрытия окон меню заново центрируется по высоте
+        self.update_geometry(self.screen(), recenter=True)
 
     # --- геометрия ---------------------------------------------------------
     def _target_screen(self):
@@ -532,20 +598,24 @@ class Switcher(QWidget):
         n = len(self.grid.items)
         row_h = self.grid.row_h
         user_rows = int(ap["max_rows_per_column"])
-        # Ширина зависит от числа столбцов, а высота подсказок — от ширины: считаем в два прохода
-        rows = 1
-        for cols_guess in (1, 2):
-            width = cols_guess * col_w + (cols_guess - 1) * WindowGrid.GAP
+
+        def rows_for(width: int) -> int:
             chrome = chrome_for(width)
             rows = max(1, (max_h - chrome) // row_h)
             if self.grid.needs_scroll(n, rows):
                 rows = max(1, (max_h - chrome - WindowGrid.SB_H - 6) // row_h)
             if user_rows > 0:
                 rows = min(rows, user_rows)
-            self.grid.max_rows = rows
-            cols, _, _ = self.grid.layout_info()
-            if cols == cols_guess:
-                break
+            return rows
+
+        # Высота строки подсказок зависит от ширины (перенос), поэтому строки считаем для той
+        # ширины, которая получится: сначала один столбец, если не влезло — два
+        self.grid.force_two = False
+        rows = rows_for(col_w)
+        if self.grid.max_columns > 1 and n > rows:
+            self.grid.force_two = True
+            rows = rows_for(2 * col_w + WindowGrid.GAP)
+        self.grid.max_rows = rows
         content = self.grid.content_size()
         chrome = chrome_for(content.width())
         w = content.width() + 2 * MARGIN
@@ -631,8 +701,15 @@ class Switcher(QWidget):
         log.debug("Действие %s", action)
         handler = {
             "sort": self.cycle_sort,
-            "favorite": lambda: self.toggle_mark(self.favorites, self.excluded),
-            "exclude": lambda: self.toggle_mark(self.excluded, self.favorites),
+            "favorite": lambda: self.add_mark(self.favorites, self.excluded),
+            "unfavorite": lambda: self.remove_mark(self.favorites),
+            "exclude": lambda: self.add_mark(self.excluded, self.favorites),
+            "unexclude": lambda: self.remove_mark(self.excluded),
+            "screenshot": lambda: self._shot_current(False),
+            "screenshot_file": lambda: self._shot_current(True),
+            "profile_save": self.save_profile,
+            "profile_open": self.open_profile_menu,
+            "toggle_hints": self.toggle_hints,
             "filter_favorites": lambda: self.toggle_filter(FILTER_FAVORITES),
             "filter_excluded": lambda: self.toggle_filter(FILTER_EXCLUDED),
             "mark": self.toggle_mark_current,
@@ -669,7 +746,30 @@ class Switcher(QWidget):
         self._refilter(keep_hwnd=cur.hwnd if cur and cur.hwnd > 0 else 0)
 
     def toggle_mark(self, target: AppList, other: AppList) -> None:
-        """F3 / F4: добавить в список или убрать. Избранное и исключённые взаимоисключающие."""
+        """Добавить в список или убрать (контекстное меню). Избранное и исключённые взаимоисключающие."""
+        it = self.grid.current_item()
+        if it is None:
+            return
+        app_id = (it.extra["entry"].id if it.extra.get("not_running") else it.app_id)
+        if app_id in target:
+            self.remove_mark(target)
+        else:
+            self.add_mark(target, other)
+
+    def remove_mark(self, target: AppList) -> None:
+        """Ctrl+F3 / Ctrl+F4: убрать программу текущей строки из избранного / исключённых."""
+        it = self.grid.current_item()
+        if it is None:
+            return
+        app_id = (it.extra["entry"].id if it.extra.get("not_running") else it.app_id)
+        if app_id not in target:
+            self.notify.emit(t("msg.not_in_favorites") if target is self.favorites else t("msg.not_in_excluded"))
+            return
+        target.remove(app_id)
+        self._refilter(keep_index=self.grid.current)
+
+    def add_mark(self, target: AppList, other: AppList) -> None:
+        """F3 / F4: добавить программу текущей строки в избранное / исключённые."""
         it = self.grid.current_item()
         if it is None:
             return
@@ -678,7 +778,8 @@ class Switcher(QWidget):
             self.notify.emit(t("msg.excluded_by_rule"))
             return
         if app_id in target:
-            target.remove(app_id)
+            self.notify.emit(t("msg.already_favorite") if target is self.favorites else t("msg.already_excluded"))
+            return
         else:
             if it.extra.get("not_running"):
                 entry = it.extra["entry"]
@@ -705,7 +806,7 @@ class Switcher(QWidget):
                 self._refilter(keep_index=index)
 
     def toggle_mark_current(self) -> None:
-        """F9 / Пробел: отметить строку и перейти к следующей."""
+        """Ins / Пробел: отметить строку и перейти к следующей."""
         i = self.grid.current
         if not (0 <= i < len(self.grid.items)) or self.grid.items[i].hwnd <= 0:
             return
@@ -929,10 +1030,14 @@ class Switcher(QWidget):
             add(t("ctx.kill_marked", n=n), self.action_kill, hk.get("kill", ""))
             menu.addSeparator()
         mark = self._mark_of(it)
-        add(t("ctx.unfavorite") if mark == "fav" else t("ctx.favorite"),
-            lambda: self.run_action("favorite"), hk.get("favorite", ""))
-        add(t("ctx.unexclude") if mark == "excl" else t("ctx.exclude"),
-            lambda: self.run_action("exclude"), hk.get("exclude", ""))
+        if mark == "fav":
+            add(t("ctx.unfavorite"), lambda: self.run_action("unfavorite"), hk.get("unfavorite", ""))
+        else:
+            add(t("ctx.favorite"), lambda: self.run_action("favorite"), hk.get("favorite", ""))
+        if mark == "excl":
+            add(t("ctx.unexclude"), lambda: self.run_action("unexclude"), hk.get("unexclude", ""))
+        else:
+            add(t("ctx.exclude"), lambda: self.run_action("exclude"), hk.get("exclude", ""))
         menu.addSeparator()
         if running:
             add(t("ctx.minimize"), lambda: self._window_op(winapi.minimize, it))
@@ -950,8 +1055,8 @@ class Switcher(QWidget):
         add(t("ctx.properties"), lambda: winapi.file_properties(it.exe_path), enabled=bool(it.exe_path))
         if running:
             menu.addSeparator()
-            add(t("ctx.shot_clipboard"), lambda: self.screenshot(it, to_file=False))
-            add(t("ctx.shot_file"), lambda: self.screenshot(it, to_file=True))
+            add(t("ctx.shot_clipboard"), lambda: self.screenshot(it, to_file=False), hk.get("screenshot", ""))
+            add(t("ctx.shot_file"), lambda: self.screenshot(it, to_file=True), hk.get("screenshot_file", ""))
             menu.addSeparator()
             add(t("ctx.close"), self.action_close, hk.get("close", ""), enabled=not self.marked)
             add(t("ctx.close_all"), self.action_close_all, hk.get("close_all", ""), enabled=not self.marked)
@@ -1011,6 +1116,37 @@ class Switcher(QWidget):
         if name:
             ws = self.workspaces.save_from(name, items)
             self.notify.emit(t("profiles.saved", name=name, n=len(ws.windows)))
+
+    def _shot_current(self, to_file: bool) -> None:
+        it = self._current_running()
+        if it is None:
+            self.notify.emit(t("error.screenshot_failed"))
+            return
+        self.screenshot(it, to_file)
+
+    def open_profile_menu(self) -> None:
+        """Alt+F11: выбрать профиль для восстановления."""
+        if self.workspaces is None:
+            return
+        names = self.workspaces.names()
+        if not names:
+            self.notify.emit(t("profiles.none_saved"))
+            return
+        menu = QMenu(self)
+        menu.setFont(self.ui_font)
+        for name in names:
+            menu.addAction(name).triggered.connect(lambda _c=False, n=name: self.profile_restore.emit(n))
+        r = self.grid.item_rect(self.grid.current) if self.grid.current >= 0 else None
+        pos = self.grid.mapToGlobal(QPoint(r.left() + 40, r.bottom())) if r is not None \
+            else self.search.mapToGlobal(QPoint(0, self.search.height()))
+        self._modal = True
+        try:
+            menu.exec(pos)
+        finally:
+            self._modal = False
+        if self.isVisible():
+            self.activateWindow()
+            self.search.setFocus()
 
     def _window_op(self, fn, it: WindowInfo) -> None:
         """Действие над окном из контекстного меню; меню остаётся открытым и в фокусе."""
@@ -1109,7 +1245,7 @@ class Switcher(QWidget):
         self.passthrough_changed.emit(False)
 
     def leave_passthrough(self) -> None:
-        """Возврат в меню (Ctrl+F12 или Win+End): меню непрозрачное, курсор на той же строке."""
+        """Возврат в меню (Ctrl+F10 или Win+End): меню непрозрачное, курсор на той же строке."""
         if not self.passthrough:
             return
         self._passthrough_off()
