@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Окно настроек (F12 или меню трея). Изменения применяются сразу; «Отменить»
+"""Окно настроек (F11 или меню трея). Изменения применяются сразу; «Отменить»
 возвращает всё, как было при открытии окна, включая списки."""
 from __future__ import annotations
 
@@ -28,9 +28,10 @@ from ..theme import list_custom_themes
 log = logging.getLogger("ayda.settings")
 
 # Порядок действий на вкладке «Клавиши»
-HOTKEY_ORDER = ("show", "show_back", "info", "help", "sort", "favorite", "exclude",
-                "filter_favorites", "filter_excluded", "close", "close_all", "kill", "kill_all",
-                "mark", "screenshots", "transparency", "passthrough", "settings")
+HOTKEY_ORDER = ("show", "show_back", "help", "info", "sort", "favorite", "unfavorite", "exclude",
+                "unexclude", "filter_favorites", "filter_excluded", "close", "close_all", "kill",
+                "kill_all", "mark", "screenshot", "screenshot_file", "screenshots", "transparency",
+                "passthrough", "settings", "profile_save", "profile_open", "toggle_hints")
 
 
 def _key_to_text(seq: QKeySequence) -> str:
@@ -156,7 +157,7 @@ class SettingsDialog(QDialog):
             ("cursor", t("settings.screen_cursor")), ("active", t("settings.screen_active")),
             ("primary", t("settings.screen_primary"))]))
         f.addRow(t("settings.sort_mode"), self._combo("behavior.sort_mode", [
-            ("taskbar", t("sort.taskbar")), ("start_asc", t("sort.start_asc")),
+            ("start_asc", t("sort.start_asc")),
             ("start_desc", t("sort.start_desc"))]))
         f.addRow(t("settings.numbering"), self._combo("behavior.row_numbering", [
             ("off", t("settings.numbering_off")), ("1-0", t("settings.numbering_10")),
@@ -267,11 +268,13 @@ class SettingsDialog(QDialog):
         f.addRow(t("settings.icon_size"), self._spin("appearance.icon_size", 16, 48, 2, " px"))
         f.addRow(t("settings.column_width"), self._spin("appearance.column_width_percent", 15, 50, suffix=" %"))
         f.addRow(t("settings.max_height"), self._spin("appearance.max_height_percent", 30, 95, 5, " %"))
+        f.addRow(t("settings.columns"), self._combo("appearance.columns", [
+            (2, t("settings.columns_two")), (1, t("settings.columns_one"))]))
         f.addRow(t("settings.max_rows"), self._spin("appearance.max_rows_per_column", 0, 60,
                                                     special=t("settings.max_rows_auto")))
         f.addRow(self._check("appearance.show_exe", t("settings.show_exe")))
-        f.addRow(t("settings.hints"), self._combo("appearance.hints", [
-            ("all", t("settings.hints_all")), ("hidden", t("settings.hints_hidden"))]))
+        f.addRow(self._check("appearance.show_hints", t("settings.show_hints")))
+        f.addRow(self._note(t("settings.show_hints_note")))
         return self._page(w)
 
     def _show_accent(self) -> None:

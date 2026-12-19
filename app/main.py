@@ -236,9 +236,8 @@ class AppController:
         self.switcher.toggle_or_step(back=back)
         if not self.switcher.isVisible():
             return
-        if not was_open and not back:
-            # Как в Alt+Tab: короткое нажатие переключает на предыдущее окно
-            self.switcher.grid.move("next")
+        # Курсор при открытии уже стоит на предыдущем приложении — короткое нажатие
+        # переключает на него, как в Alt+Tab
         if not was_open:
             self.kbhook.start_hold(mods)
             self.switcher.hold_active = bool(self.kbhook.logic.hold)

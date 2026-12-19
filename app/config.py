@@ -20,7 +20,7 @@ from . import paths
 
 log = logging.getLogger("ayda.config")
 
-SCHEMA = 1
+SCHEMA = 2
 
 DEFAULTS: dict[str, Any] = {
     "schema": SCHEMA,
@@ -31,22 +31,29 @@ DEFAULTS: dict[str, Any] = {
         "show": "Win+End",
         "show_back": "Shift+Win+End",
         # Внутри меню
-        "info": "F1",
-        "help": "Ctrl+F1",
+        "help": "F1",
+        "info": "Ctrl+F1",
         "sort": "F2",
         "favorite": "F3",
+        "unfavorite": "Ctrl+F3",
         "exclude": "F4",
+        "unexclude": "Ctrl+F4",
         "filter_favorites": "F5",
         "filter_excluded": "F6",
         "close": "F7",
         "close_all": "Ctrl+F7",
         "kill": "F8",
         "kill_all": "Ctrl+F8",
-        "mark": "F9",
-        "screenshots": "F10",
-        "transparency": "F11",
-        "passthrough": "Ctrl+F12",
-        "settings": "F12",
+        "mark": "Ins",
+        "screenshot": "F9",
+        "screenshot_file": "Alt+F9",
+        "screenshots": "Ctrl+F9",
+        "transparency": "F10",
+        "passthrough": "Ctrl+F10",
+        "settings": "F11",
+        "profile_save": "Ctrl+F11",
+        "profile_open": "Alt+F11",
+        "toggle_hints": "F12",
     },
     "appearance": {
         # system | light | dark
@@ -65,14 +72,16 @@ DEFAULTS: dict[str, Any] = {
         # Ширина одного столбца, % от ширины экрана
         "column_width_percent": 30,
         # Максимальная высота меню, % от высоты рабочей области
-        "max_height_percent": 80,
+        "max_height_percent": 90,
+        # Столбцов не больше: 1 (при переполнении — прокрутка) или 2
+        "columns": 2,
         # 0 = сколько поместится
         "max_rows_per_column": 0,
         # Непрозрачность меню в режимах F11 / Ctrl+F12, %
         "transparency_percent": 55,
         "show_exe": True,
-        # all | compact | hidden
-        "hints": "all",
+        # Строка подсказок над поиском: всегда (True) или только по F12 (False)
+        "show_hints": True,
     },
     "behavior": {
         # Задержка показа окна под курсором, мс (0 = выкл.)
@@ -88,8 +97,8 @@ DEFAULTS: dict[str, Any] = {
         "show_untitled": False,
         # off | 1-0 | 01-99
         "row_numbering": "off",
-        # taskbar | start_asc | start_desc
-        "sort_mode": "taskbar",
+        # start_asc | start_desc (окна одной программы — рядом)
+        "sort_mode": "start_asc",
         "confirm_kill": True,
         "confirm_group": True,
         # Режим удержания: отпускание модификатора горячей клавиши — переключение
@@ -107,6 +116,30 @@ DEFAULTS: dict[str, Any] = {
         "screenshots_dir": "",
     },
 }
+
+
+def _migrate(loaded: Any) -> bool:
+    """Перенос старых настроек на новую схему. True — файл изменился."""
+    if not isinstance(loaded, dict):
+        return False
+    changed = False
+    schema = loaded.get("schema", 1) if isinstance(loaded.get("schema"), int) else 1
+    if schema < 2:
+        # 0.9: новая раскладка клавиш — меню берёт новые значения, глобальные сохраняются
+        hk = loaded.get("hotkeys") if isinstance(loaded.get("hotkeys"), dict) else {}
+        loaded["hotkeys"] = {k: hk[k] for k in ("show", "show_back") if k in hk}
+        ap = loaded.get("appearance") if isinstance(loaded.get("appearance"), dict) else {}
+        if ap.get("max_height_percent") == 80:
+            ap["max_height_percent"] = 90
+        if "hints" in ap:
+            ap["show_hints"] = ap.pop("hints") != "hidden"
+        loaded["appearance"] = ap
+        changed = True
+    bh = loaded.get("behavior")
+    if isinstance(bh, dict) and bh.get("sort_mode") == "taskbar":
+        bh["sort_mode"] = "start_asc"   # режим «как в панели задач» убран
+        changed = True
+    return changed
 
 
 def _merge(defaults: Any, loaded: Any) -> Any:
@@ -164,8 +197,12 @@ class Config:
         except (OSError, ValueError) as e:
             log.error("Не удалось прочитать %s: %s — использую значения по умолчанию", self.path, e)
             return
+        migrated = _migrate(loaded)
         self.data = _merge(DEFAULTS, loaded)
         self.data["schema"] = SCHEMA
+        if migrated:
+            log.info("setting.json обновлён до схемы %s", SCHEMA)
+            self.save()
 
     def save(self) -> None:
         write_json_atomic(self.path, self.data)
