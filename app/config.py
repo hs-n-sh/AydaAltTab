@@ -20,7 +20,7 @@ from . import paths
 
 log = logging.getLogger("ayda.config")
 
-SCHEMA = 1
+SCHEMA = 5
 
 DEFAULTS: dict[str, Any] = {
     "schema": SCHEMA,
@@ -31,22 +31,30 @@ DEFAULTS: dict[str, Any] = {
         "show": "Win+End",
         "show_back": "Shift+Win+End",
         # Внутри меню
-        "info": "F1",
-        "help": "Ctrl+F1",
+        "help": "F1",
+        "info": "Ctrl+F1",
         "sort": "F2",
+        # F3 / Ctrl+F3 — в избранное / в исключённые, повторное нажатие убирает
         "favorite": "F3",
-        "exclude": "F4",
+        "unfavorite": "",
+        "exclude": "Ctrl+F3",
+        "unexclude": "",
         "filter_favorites": "F5",
-        "filter_excluded": "F6",
+        "filter_excluded": "F4",
         "close": "F7",
         "close_all": "Ctrl+F7",
         "kill": "F8",
         "kill_all": "Ctrl+F8",
-        "mark": "F9",
-        "screenshots": "F10",
-        "transparency": "F11",
-        "passthrough": "Ctrl+F12",
-        "settings": "F12",
+        "mark": "F6",
+        "screenshot": "F9",
+        "screenshot_file": "Alt+F9",
+        "screenshots": "Ctrl+F9",
+        "transparency": "F10",
+        "passthrough": "Ctrl+F10",
+        "settings": "F11",
+        "profile_save": "Ctrl+F11",
+        "profile_open": "Alt+F11",
+        "toggle_hints": "F12",
     },
     "appearance": {
         # system | light | dark
@@ -61,18 +69,20 @@ DEFAULTS: dict[str, Any] = {
         "backdrop_opacity": 75,
         "font_family": "Segoe UI",
         "font_size": 10,
-        "icon_size": 24,
+        "icon_size": 32,
         # Ширина одного столбца, % от ширины экрана
         "column_width_percent": 30,
         # Максимальная высота меню, % от высоты рабочей области
-        "max_height_percent": 80,
+        "max_height_percent": 90,
+        # Столбцов не больше: 1 (при переполнении — прокрутка) или 2
+        "columns": 2,
         # 0 = сколько поместится
         "max_rows_per_column": 0,
         # Непрозрачность меню в режимах F11 / Ctrl+F12, %
         "transparency_percent": 55,
         "show_exe": True,
-        # all | compact | hidden
-        "hints": "all",
+        # Строка подсказок над поиском: всегда (True) или только по F12 (False)
+        "show_hints": False,
     },
     "behavior": {
         # Задержка показа окна под курсором, мс (0 = выкл.)
@@ -88,15 +98,27 @@ DEFAULTS: dict[str, Any] = {
         "show_untitled": False,
         # off | 1-0 | 01-99
         "row_numbering": "off",
-        # taskbar | start_asc | start_desc
-        "sort_mode": "taskbar",
+        # start_asc | start_desc (окна одной программы — рядом)
+        "sort_mode": "start_asc",
         "confirm_kill": True,
         "confirm_group": True,
+        # Режим удержания: отпускание модификатора горячей клавиши — переключение
+        "hold_mode": False,
+        # Заменить системный Alt+Tab этим меню (низкоуровневый хук клавиатуры)
         "replace_alt_tab": False,
+        # raise — поднимать окно под курсором; side — меню у края экрана, рядом миниатюра окна
+        "menu_mode": "raise",
+        # left | right — у какого края стоит меню в режиме side
+        "side_position": "right",
+        # Отступ меню от края экрана, % ширины экрана
+        "side_offset_percent": 10,
     },
     # Правила исключений (см. app/rules.py)
     "exclusion_rules": [],
     "system": {
+        # Запускать от имени администратора (окно UAC при запуске): нужно, чтобы управлять
+        # окнами программ, запущенных от администратора
+        "run_as_admin": True,
         "tray_icon": True,
         "autostart": False,
         "check_updates": False,
@@ -104,6 +126,64 @@ DEFAULTS: dict[str, Any] = {
         "screenshots_dir": "",
     },
 }
+
+
+def _migrate(loaded: Any) -> bool:
+    """Перенос старых настроек на новую схему. True — файл изменился."""
+    if not isinstance(loaded, dict):
+        return False
+    changed = False
+    schema = loaded.get("schema", 1) if isinstance(loaded.get("schema"), int) else 1
+    if schema < 2:
+        # 0.9: новая раскладка клавиш — меню берёт новые значения, глобальные сохраняются
+        hk = loaded.get("hotkeys") if isinstance(loaded.get("hotkeys"), dict) else {}
+        loaded["hotkeys"] = {k: hk[k] for k in ("show", "show_back") if k in hk}
+        ap = loaded.get("appearance") if isinstance(loaded.get("appearance"), dict) else {}
+        if ap.get("max_height_percent") == 80:
+            ap["max_height_percent"] = 90
+        if "hints" in ap:
+            ap["show_hints"] = ap.pop("hints") != "hidden"
+        loaded["appearance"] = ap
+        changed = True
+    if schema < 3:
+        # 0.9 (промежуточная версия): список исключённых на Ctrl+F5
+        hk = loaded.get("hotkeys")
+        if isinstance(hk, dict) and hk.get("filter_excluded") == "F6":
+            hk["filter_excluded"] = "Ctrl+F5"
+        changed = True
+    if schema < 4:
+        # 0.9: F3 / Ctrl+F3 переключают избранное / исключённые, F4 — фильтр исключённых;
+        # строка подсказок по умолчанию скрыта (F12)
+        hk = loaded.get("hotkeys")
+        if isinstance(hk, dict):
+            old = {"favorite": "F3", "unfavorite": "Ctrl+F3", "exclude": "F4",
+                   "unexclude": "Ctrl+F4", "filter_excluded": "Ctrl+F5"}
+            new = {"favorite": "F3", "unfavorite": "", "exclude": "Ctrl+F3",
+                   "unexclude": "", "filter_excluded": "F4"}
+            for k, v in old.items():
+                if hk.get(k, v) == v:
+                    hk[k] = new[k]
+        ap = loaded.get("appearance")
+        if isinstance(ap, dict):
+            ap["show_hints"] = False
+        changed = True
+    if schema < 5:
+        # 0.9: отметить строку — F6 вместо Ins; значки по умолчанию 32
+        hk = loaded.get("hotkeys")
+        if isinstance(hk, dict):
+            if hk.get("mark", "Ins") == "Ins":
+                hk["mark"] = "F6"
+            for k in ("filter_tray", "tray_pin", "tray_menu"):   # убранная функция «программы в трее»
+                hk.pop(k, None)
+        ap = loaded.get("appearance")
+        if isinstance(ap, dict) and ap.get("icon_size", 24) == 24:
+            ap["icon_size"] = 32
+        changed = True
+    bh = loaded.get("behavior")
+    if isinstance(bh, dict) and bh.get("sort_mode") == "taskbar":
+        bh["sort_mode"] = "start_asc"   # режим «как в панели задач» убран
+        changed = True
+    return changed
 
 
 def _merge(defaults: Any, loaded: Any) -> Any:
@@ -161,8 +241,12 @@ class Config:
         except (OSError, ValueError) as e:
             log.error("Не удалось прочитать %s: %s — использую значения по умолчанию", self.path, e)
             return
+        migrated = _migrate(loaded)
         self.data = _merge(DEFAULTS, loaded)
         self.data["schema"] = SCHEMA
+        if migrated:
+            log.info("setting.json обновлён до схемы %s", SCHEMA)
+            self.save()
 
     def save(self) -> None:
         write_json_atomic(self.path, self.data)

@@ -320,3 +320,36 @@ except AttributeError:
     SetWindowCompositionAttribute = None
 DwmExtendFrameIntoClientArea = _f(dwmapi, "DwmExtendFrameIntoClientArea", ctypes.c_long, wt.HWND,
                                   ctypes.POINTER(MARGINS))
+
+
+# --- низкоуровневый хук клавиатуры (этап M10) ----------------------------------
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("vkCode", wt.DWORD), ("scanCode", wt.DWORD), ("flags", wt.DWORD),
+                ("time", wt.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+
+LowLevelKeyboardProc = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wt.WPARAM, wt.LPARAM)
+SetWindowsHookExW = _f(user32, "SetWindowsHookExW", wt.HHOOK, ctypes.c_int, LowLevelKeyboardProc,
+                       wt.HINSTANCE, wt.DWORD)
+CallNextHookEx = _f(user32, "CallNextHookEx", LRESULT, wt.HHOOK, ctypes.c_int, wt.WPARAM, wt.LPARAM)
+UnhookWindowsHookEx = _f(user32, "UnhookWindowsHookEx", wt.BOOL, wt.HHOOK)
+GetMessageW = _f(user32, "GetMessageW", wt.BOOL, ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT)
+PostThreadMessageW = _f(user32, "PostThreadMessageW", wt.BOOL, wt.DWORD, wt.UINT, wt.WPARAM, wt.LPARAM)
+GetModuleHandleW = _f(kernel32, "GetModuleHandleW", wt.HMODULE, wt.LPCWSTR)
+
+
+# --- миниатюры окон DWM (режим «меню сбоку») ----------------------------------
+class DWM_THUMBNAIL_PROPERTIES(ctypes.Structure):
+    _fields_ = [("dwFlags", wt.DWORD), ("rcDestination", RECT), ("rcSource", RECT),
+                ("opacity", ctypes.c_ubyte), ("fVisible", wt.BOOL), ("fSourceClientAreaOnly", wt.BOOL)]
+
+
+DWM_TNP_RECTDESTINATION, DWM_TNP_OPACITY, DWM_TNP_VISIBLE, DWM_TNP_SOURCECLIENTAREAONLY = 0x1, 0x4, 0x8, 0x10
+HTHUMBNAIL = ctypes.c_void_p
+DwmRegisterThumbnail = _f(dwmapi, "DwmRegisterThumbnail", ctypes.c_long, wt.HWND, wt.HWND,
+                          ctypes.POINTER(HTHUMBNAIL))
+DwmUnregisterThumbnail = _f(dwmapi, "DwmUnregisterThumbnail", ctypes.c_long, HTHUMBNAIL)
+DwmUpdateThumbnailProperties = _f(dwmapi, "DwmUpdateThumbnailProperties", ctypes.c_long, HTHUMBNAIL,
+                                  ctypes.POINTER(DWM_THUMBNAIL_PROPERTIES))
+DwmQueryThumbnailSourceSize = _f(dwmapi, "DwmQueryThumbnailSourceSize", ctypes.c_long, HTHUMBNAIL,
+                                 ctypes.POINTER(wt.SIZE))

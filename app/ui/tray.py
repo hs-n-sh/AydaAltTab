@@ -16,6 +16,7 @@ class Tray(QObject):
     admin_requested = Signal()
     profile_restore = Signal(str)
     profile_save = Signal()
+    update_requested = Signal()
 
     def __init__(self, icon: QIcon, parent=None, show_admin: bool = False,
                  profile_names=lambda: [], profiles_busy=lambda: False):
@@ -45,6 +46,18 @@ class Tray(QObject):
         self.menu.addAction(a_exit)
         self.icon.setContextMenu(self.menu)
         self.icon.activated.connect(self._on_activated)
+
+    def set_update(self, version: str) -> None:
+        """Пункт «Скачать версию X» в начале меню трея."""
+        text = t("updates.tray_item", version=version)
+        if getattr(self, "_update_action", None) is None:
+            self._update_action = QAction(text, self.menu)
+            self._update_action.triggered.connect(self.update_requested)
+            first = self.menu.actions()[0]
+            self.menu.insertAction(first, self._update_action)
+            self.menu.insertSeparator(first)
+        else:
+            self._update_action.setText(text)
 
     def _fill_profiles(self) -> None:
         from .profiles_menu import fill_profiles_menu

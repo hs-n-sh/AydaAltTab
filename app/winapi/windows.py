@@ -673,3 +673,33 @@ def set_layout(hwnd: int, layout: dict) -> bool:
     else:
         wp.showCmd = w.SW_SHOWNOACTIVATE
     return bool(w.SetWindowPlacement(hwnd, ctypes.byref(wp)))
+
+
+# --- миниатюры окон DWM (режим «меню сбоку») ----------------------------------
+def thumb_register(dest_hwnd: int, src_hwnd: int):
+    h = w.HTHUMBNAIL()
+    if w.DwmRegisterThumbnail(dest_hwnd, src_hwnd, ctypes.byref(h)) != 0 or not h.value:
+        return None
+    return h
+
+
+def thumb_unregister(h) -> None:
+    if h:
+        w.DwmUnregisterThumbnail(h)
+
+
+def thumb_source_size(h) -> tuple[int, int]:
+    size = wt.SIZE()
+    if w.DwmQueryThumbnailSourceSize(h, ctypes.byref(size)) != 0:
+        return 0, 0
+    return size.cx, size.cy
+
+
+def thumb_update(h, rect: tuple[int, int, int, int]) -> bool:
+    """Показать миниатюру в прямоугольнике клиентской области окна-приёмника (физические пиксели)."""
+    p = w.DWM_THUMBNAIL_PROPERTIES()
+    p.dwFlags = w.DWM_TNP_RECTDESTINATION | w.DWM_TNP_VISIBLE | w.DWM_TNP_OPACITY
+    p.rcDestination = w.RECT(*rect)
+    p.opacity = 255
+    p.fVisible = True
+    return w.DwmUpdateThumbnailProperties(h, ctypes.byref(p)) == 0

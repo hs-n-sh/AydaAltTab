@@ -299,3 +299,22 @@ def add_window(title: str, exe_path: str) -> int:
     _windows.append(WindowInfo(hwnd=hwnd, title=title, class_name="Fake", pid=5000 + hwnd,
                                exe_path=exe_path, create_time=float(hwnd), minimized=False, zorder=0))
     return hwnd
+
+
+# --- миниатюры (для проверок) ---------------------------------
+def thumb_register(dest_hwnd: int, src_hwnd: int):
+    calls.append(("thumb", src_hwnd))
+    return src_hwnd
+
+
+def thumb_unregister(h) -> None:
+    calls.append(("thumb_off", h))
+
+
+def thumb_source_size(h):
+    return (1280, 800)
+
+
+def thumb_update(h, rect) -> bool:
+    calls.append(("thumb_rect", h, rect))
+    return True

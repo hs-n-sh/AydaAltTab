@@ -30,21 +30,24 @@ def build_hints(hotkeys: dict, theme) -> list[Hint]:
     plain = theme.text
     k = lambda name: hotkeys.get(name, "")  # noqa: E731
     pair = lambda a, b: f"{k(a)} / {k(b)}" if k(b) else k(a)  # noqa: E731
+    triple = lambda a, b, c: " / ".join(x for x in (k(a), k(b), k(c)) if x)  # noqa: E731
     return [
         Hint("help", "?", plain, k("help"), t("hint.help")),
         Hint("info", "ⓘ", plain, k("info"), t("hint.info")),
         Hint("sort", "⇅", plain, k("sort"), t("hint.sort")),
-        Hint("favorite", "★", yellow, k("favorite"), t("hint.favorite")),
-        Hint("exclude", "★", black, k("exclude"), t("hint.exclude")),
-        Hint("filter_favorites", "★⌕", yellow, k("filter_favorites"), t("hint.filter_favorites")),
+        Hint("favorite", "★", yellow, pair("favorite", "unfavorite"), t("hint.favorite")),
+        Hint("exclude", "★", black, pair("exclude", "unexclude"), t("hint.exclude")),
         Hint("filter_excluded", "★⌕", black, k("filter_excluded"), t("hint.filter_excluded")),
+        Hint("filter_favorites", "★⌕", yellow, k("filter_favorites"), t("hint.filter_favorites")),
+        Hint("mark", "☑", plain, k("mark"), t("hint.mark")),
         Hint("close", "✕", red, pair("close", "close_all"), t("hint.close")),
         Hint("kill", "⚡", red, pair("kill", "kill_all"), t("hint.kill")),
-        Hint("mark", "☑", plain, k("mark"), t("hint.mark")),
-        Hint("screenshots", "▣", plain, k("screenshots"), t("hint.screenshots")),
+        Hint("screenshot", "▣", plain, triple("screenshot", "screenshot_file", "screenshots"), t("hint.screenshot")),
         Hint("transparency", "◐", plain, k("transparency"), t("hint.transparency")),
         Hint("passthrough", "◐↓", plain, k("passthrough"), t("hint.passthrough")),
         Hint("settings", "⚙", plain, k("settings"), t("hint.settings")),
+        Hint("profile_open", "▤", plain, pair("profile_save", "profile_open"), t("hint.profiles")),
+        Hint("toggle_hints", "☰", plain, k("toggle_hints"), t("hint.toggle_hints")),
     ]
 
 
