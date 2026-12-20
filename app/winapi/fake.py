@@ -301,52 +301,7 @@ def add_window(title: str, exe_path: str) -> int:
     return hwnd
 
 
-# --- программы в трее и миниатюры (для проверок) ---------------------------------
-def enumerate_tray_apps(visible_pids, visible_apps):
-    from .types import WindowInfo
-    apps = [(9001, "Steam", r"C:\Program Files (x86)\Steam\steam.exe"),
-            (9002, "Telegram", r"C:\Users\u\AppData\Roaming\Telegram Desktop\TelegramTray.exe")]
-    return [WindowInfo(hwnd=h, title=tt, class_name="Hidden", pid=h, exe_path=p, create_time=float(h),
-                       zorder=10_000 + h, extra={"tray": True}) for h, tt, p in apps
-            if p.lower() not in visible_apps]
-
-
-def show_hidden_window(hwnd: int) -> bool:
-    calls.append(("show_hidden", hwnd))
-    return hwnd != 9001          # «Steam» не показывает окно — проверка запуска копии
-
-
-def find_tray_icon(tip, names):
-    calls.append(("find_icon", tip, tuple(names)))
-    found = [n for n in [tip] + list(names) if n and n.lower().startswith(("telegram", "steam client"))]
-    return (10, 10, 30, 30) if found else None
-
-
-def tray_tooltips(exe_path):
-    return ["Telegram"] if "telegram" in (exe_path or "").lower() else []
-
-
-def program_names(exe_path):
-    return ["Steam"] if "steam" in (exe_path or "").lower() else []
-
-
-def tray_icon_choices():
-    return ["Telegram", "Steam Client Bootstrapper", "Громкость"]
-
-
-def open_overflow() -> bool:
-    calls.append(("overflow",))
-    return True
-
-
-def click_at(rect, right=True) -> None:
-    calls.append(("click", rect, right))
-
-
-def tray_button_names():
-    return ["'Telegram'", "'Громкость'"]
-
-
+# --- миниатюры (для проверок) ---------------------------------
 def thumb_register(dest_hwnd: int, src_hwnd: int):
     calls.append(("thumb", src_hwnd))
     return src_hwnd

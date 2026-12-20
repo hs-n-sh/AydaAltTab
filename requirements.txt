@@ -1,4 +1,2 @@
 # Зависимости для запуска (run.bat ставит их в папку lib)
 PySide6-Essentials>=6.10,<7
-# Значки программ в трее (UI Automation)
-comtypes>=1.4

@@ -338,12 +338,6 @@ PostThreadMessageW = _f(user32, "PostThreadMessageW", wt.BOOL, wt.DWORD, wt.UINT
 GetModuleHandleW = _f(kernel32, "GetModuleHandleW", wt.HMODULE, wt.LPCWSTR)
 
 
-# --- трей и мышь (программы в трее) -------------------------------------------
-FindWindowExW = _f(user32, "FindWindowExW", wt.HWND, wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR)
-GetCursorPos = _f(user32, "GetCursorPos", wt.BOOL, ctypes.POINTER(wt.POINT))
-SetCursorPos = _f(user32, "SetCursorPos", wt.BOOL, ctypes.c_int, ctypes.c_int)
-mouse_event = _f(user32, "mouse_event", None, wt.DWORD, wt.DWORD, wt.DWORD, wt.DWORD, ULONG_PTR)
-
 # --- миниатюры окон DWM (режим «меню сбоку») ----------------------------------
 class DWM_THUMBNAIL_PROPERTIES(ctypes.Structure):
     _fields_ = [("dwFlags", wt.DWORD), ("rcDestination", RECT), ("rcSource", RECT),

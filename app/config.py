@@ -20,7 +20,7 @@ from . import paths
 
 log = logging.getLogger("ayda.config")
 
-SCHEMA = 4
+SCHEMA = 5
 
 DEFAULTS: dict[str, Any] = {
     "schema": SCHEMA,
@@ -41,14 +41,11 @@ DEFAULTS: dict[str, Any] = {
         "unexclude": "",
         "filter_favorites": "F5",
         "filter_excluded": "F4",
-        "filter_tray": "F6",
-        "tray_pin": "Ctrl+F6",
-        "tray_menu": "Alt+F6",
         "close": "F7",
         "close_all": "Ctrl+F7",
         "kill": "F8",
         "kill_all": "Ctrl+F8",
-        "mark": "Ins",
+        "mark": "F6",
         "screenshot": "F9",
         "screenshot_file": "Alt+F9",
         "screenshots": "Ctrl+F9",
@@ -72,7 +69,7 @@ DEFAULTS: dict[str, Any] = {
         "backdrop_opacity": 75,
         "font_family": "Segoe UI",
         "font_size": 10,
-        "icon_size": 24,
+        "icon_size": 32,
         # Ширина одного столбца, % от ширины экрана
         "column_width_percent": 30,
         # Максимальная высота меню, % от высоты рабочей области
@@ -119,6 +116,9 @@ DEFAULTS: dict[str, Any] = {
     # Правила исключений (см. app/rules.py)
     "exclusion_rules": [],
     "system": {
+        # Запускать от имени администратора (окно UAC при запуске): нужно, чтобы управлять
+        # окнами программ, запущенных от администратора
+        "run_as_admin": True,
         "tray_icon": True,
         "autostart": False,
         "check_updates": False,
@@ -146,7 +146,7 @@ def _migrate(loaded: Any) -> bool:
         loaded["appearance"] = ap
         changed = True
     if schema < 3:
-        # 0.9: F6 — программы из трея, список исключённых переехал на Ctrl+F5
+        # 0.9 (промежуточная версия): список исключённых на Ctrl+F5
         hk = loaded.get("hotkeys")
         if isinstance(hk, dict) and hk.get("filter_excluded") == "F6":
             hk["filter_excluded"] = "Ctrl+F5"
@@ -166,6 +166,18 @@ def _migrate(loaded: Any) -> bool:
         ap = loaded.get("appearance")
         if isinstance(ap, dict):
             ap["show_hints"] = False
+        changed = True
+    if schema < 5:
+        # 0.9: отметить строку — F6 вместо Ins; значки по умолчанию 32
+        hk = loaded.get("hotkeys")
+        if isinstance(hk, dict):
+            if hk.get("mark", "Ins") == "Ins":
+                hk["mark"] = "F6"
+            for k in ("filter_tray", "tray_pin", "tray_menu"):   # убранная функция «программы в трее»
+                hk.pop(k, None)
+        ap = loaded.get("appearance")
+        if isinstance(ap, dict) and ap.get("icon_size", 24) == 24:
+            ap["icon_size"] = 32
         changed = True
     bh = loaded.get("behavior")
     if isinstance(bh, dict) and bh.get("sort_mode") == "taskbar":

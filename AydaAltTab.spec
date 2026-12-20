@@ -10,10 +10,10 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[("assets/icon.ico", "assets")],
-    hiddenimports=["comtypes.client", "comtypes.gen"],
+    hiddenimports=[],
     hookspath=[],
     runtime_hooks=[],
-    excludes=["tkinter", "pydoc_data", "test"],
+    excludes=["tkinter", "unittest", "pydoc_data", "test"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

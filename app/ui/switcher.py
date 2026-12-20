@@ -37,7 +37,6 @@ SPACING = 8
 
 FILTER_FAVORITES = "favorites"
 FILTER_EXCLUDED = "excluded"
-FILTER_TRAY = "tray"
 
 
 class Switcher(QWidget):
@@ -57,11 +56,6 @@ class Switcher(QWidget):
         self.favorites.load()
         self.excluded = AppList(paths.EXCLUDED_FILE)
         self.excluded.load()
-        self.tray_pinned = AppList(paths.TRAY_PINNED_FILE)   # программы трея в общем списке
-        self.tray_pinned.load()
-        self.tray_menu = AppList(paths.TRAY_MENU_FILE)       # Enter — меню значка в трее
-        self.tray_menu.load()
-        self.tray_items: list[WindowInfo] = []   # программы, спрятанные в трей
         self.side: SidePane | None = None        # панель миниатюры (режим «меню сбоку»)
         self.filter_mode: str | None = None
         self.marked: set[int] = set()   # hwnd отмеченных строк
@@ -300,7 +294,7 @@ class Switcher(QWidget):
             if self._side_mode():
                 if self.side is not None:
                     self.side.show_item(it)
-            elif it is None or it.hwnd <= 0 or it.extra.get("tray"):
+            elif it is None or it.hwnd <= 0:
                 self.preview.schedule(0)
             else:
                 self.preview.schedule(it.hwnd)
@@ -317,26 +311,28 @@ class Switcher(QWidget):
         return self.side
 
     def _place_side(self, screen) -> None:
-        """Панель миниатюры занимает часть экрана по другую сторону от меню."""
+        """Панель миниатюры — по другую сторону от меню: отступ 10 % высоты экрана сверху
+        и снизу, 5 % ширины от края экрана."""
         if not self._side_mode() or self.passthrough:
             self._hide_side()
             return
         pane = self._ensure_side()
         avail = screen.availableGeometry()
+        full = screen.geometry()
         g = self.geometry()
-        gap = 12
+        edge = int(full.width() * 0.05)
+        vpad = int(full.height() * 0.10)
+        gap = 24
         if self.config.get("behavior.side_position") == "left":
-            left, right = g.right() + 1 + gap, avail.right() - gap
+            left, right = g.right() + 1 + gap, min(avail.right(), full.right() - edge)
         else:
-            left, right = avail.left() + gap, g.left() - 1 - gap
-        if right - left < 200:
+            left, right = max(avail.left(), full.left() + edge), g.left() - 1 - gap
+        top = max(avail.top(), full.top() + vpad)
+        bottom = min(avail.bottom(), full.bottom() - vpad)
+        if right - left < 200 or bottom - top < 150:
             self._hide_side()
             return
-        pane.setGeometry(QRect(left, avail.top() + gap, right - left + 1, avail.height() - 2 * gap))
-        if not pane.isVisible():
-            pane.show()
-            if winapi.IS_WINDOWS:
-                winapi.set_topmost(int(pane.winId()), True)
+        pane.set_area(QRect(left, top, right - left + 1, bottom - top + 1))
         pane.show_item(self.grid.current_item())
 
     def _hide_side(self) -> None:
@@ -444,9 +440,6 @@ class Switcher(QWidget):
         if it.extra.get("not_running"):
             self._launch(it)
             return
-        if it.extra.get("tray"):
-            self._activate_tray(it)
-            return
         self._switching = True
         try:
             self.preview.end_commit(it.hwnd)
@@ -474,134 +467,6 @@ class Switcher(QWidget):
             self.hide()
         else:
             self.notify.emit(t("error.launch_failed", name=entry.name or entry.exe_name))
-
-    # --- программы из трея -------------------------------------------------
-    @staticmethod
-    def _tray_names(it: WindowInfo) -> list[str]:
-        """Чем значок может быть подписан: подсказки из реестра, описание exe, заголовок, имя exe."""
-        names: list[str] = []
-        try:
-            names += winapi.tray_tooltips(it.exe_path)
-            names += winapi.program_names(it.exe_path) if it.exe_path else []
-        except Exception:
-            log.exception("Подсказки значка %s", it.exe_name)
-        names += [it.title or "", ntpath.splitext(ntpath.basename(it.exe_path or it.exe_name))[0]]
-        out: list[str] = []
-        for n in names:
-            if n and n not in out:
-                out.append(n)
-        return out
-
-    def _activate_tray(self, it: WindowInfo) -> None:
-        """Enter на программе из трея: меню значка (если отмечено Alt+F6) или показать окно."""
-        self.preview.end_cancel()
-        self.hide()
-        if it.app_id in self.tray_menu:
-            self._open_tray_menu(it, overflow_tried=False)
-            return
-        if winapi.show_hidden_window(it.hwnd):
-            winapi.force_foreground(it.hwnd, restore=True)
-            return
-        # Окно не показалось — запускаем программу: обычно она сама показывает своё окно
-        log.info("Окно %s (%s) из трея не показалось — запуск exe", it.hwnd, it.exe_name)
-        if not it.exe_path or not winapi.launch(it.exe_path, "", ""):
-            self.notify.emit(t("error.launch_failed", name=it.title or it.exe_name))
-
-    def _open_tray_menu(self, it: WindowInfo, overflow_tried: bool) -> None:
-        entry = next((e for e in self.tray_menu.entries() if e.id.lower() == it.app_id), None)
-        tip = entry.tip if entry else ""
-        try:
-            rect = winapi.find_tray_icon(tip, self._tray_names(it))
-        except Exception:
-            log.exception("Поиск значка в трее")
-            rect = None
-        if rect is not None:
-            winapi.click_at(rect, right=True)
-            return
-        if not overflow_tried:
-            # Значок может быть в скрытой области — раскрываем её и ищем ещё раз
-            try:
-                opened = winapi.open_overflow()
-            except Exception:
-                log.exception("Не открылась скрытая область трея")
-                opened = False
-            if opened:
-                QTimer.singleShot(400, lambda: self._open_tray_menu(it, overflow_tried=True))
-                return
-        try:
-            log.warning("Значок %s (подсказка %r, имена %s) в трее не найден. Кнопки трея: %s",
-                        it.exe_name, tip, self._tray_names(it), winapi.tray_button_names())
-        except Exception:
-            log.exception("Список кнопок трея")
-        self.notify.emit(t("msg.tray_icon_not_found", name=it.title or it.exe_name,
-                           key=self.config.get("hotkeys.tray_menu") or "Alt+F6"))
-
-    def _tray_entry(self, it: WindowInfo) -> AppEntry:
-        return AppEntry(id=it.app_id, exe_path=it.exe_path, name=it.title)
-
-    def _choose_tray_tip(self, it: WindowInfo) -> str:
-        """Подсказка значка программы: из реестра Windows, а если её нет — выбор из списка значков."""
-        try:
-            tips = winapi.tray_tooltips(it.exe_path)
-        except Exception:
-            log.exception("Подсказки значка из реестра")
-            tips = []
-        if tips:
-            return tips[0].split("\n", 1)[0]
-        try:
-            choices = winapi.tray_icon_choices()
-        except Exception:
-            log.exception("Список значков трея")
-            choices = []
-        if not choices:
-            return ""
-        menu = QMenu(self)
-        menu.setFont(self.ui_font)
-        head = menu.addAction(t("tray.pick_icon", name=it.title or it.exe_name))
-        head.setEnabled(False)
-        menu.addSeparator()
-        picked: list[str] = []
-        for c in choices:
-            menu.addAction(c).triggered.connect(lambda _c=False, v=c: picked.append(v))
-        r = self.grid.item_rect(self.grid.current) if self.grid.current >= 0 else None
-        pos = self.grid.mapToGlobal(QPoint(r.left() + 40, r.bottom())) if r is not None \
-            else self.search.mapToGlobal(QPoint(0, self.search.height()))
-        self._modal = True
-        try:
-            menu.exec(pos)
-        finally:
-            self._modal = False
-        if self.isVisible():
-            self.activateWindow()
-            self.search.setFocus()
-        return picked[0] if picked else ""
-
-    def toggle_tray_mark(self, target: AppList) -> None:
-        """Ctrl+F6 / Alt+F6: отметка программы трея (повторное нажатие снимает)."""
-        it = self.grid.current_item()
-        if it is None or not it.extra.get("tray"):
-            self.notify.emit(t("msg.not_tray", key=self.config.get("hotkeys.filter_tray") or "F6"))
-            return
-        name = it.title or it.exe_name
-        pinned = target is self.tray_pinned
-        if it.app_id in target:
-            target.remove(it.app_id)
-            self.notify.emit(t("msg.tray_unpinned" if pinned else "msg.tray_menu_off", name=name))
-        elif pinned:
-            target.add(self._tray_entry(it))
-            self.notify.emit(t("msg.tray_pinned", name=name))
-        else:
-            entry = self._tray_entry(it)
-            entry.tip = self._choose_tray_tip(it)
-            target.add(entry)
-            if entry.tip:
-                self.notify.emit(t("msg.tray_menu_tip", name=name, tip=entry.tip))
-            else:
-                self.notify.emit(t("msg.tray_menu_on", name=name))
-        for x in self.tray_items:
-            x.extra["tray_pin"] = x.app_id in self.tray_pinned
-            x.extra["tray_menu"] = x.app_id in self.tray_menu
-        self._refilter(keep_hwnd=it.hwnd)
 
     def hold_released(self) -> None:
         """Отпущен модификатор (режим удержания или Alt+Tab) — переключиться на выбранное окно."""
@@ -633,23 +498,6 @@ class Switcher(QWidget):
             items = []
         self.tracker.update(items)
         self.all_items = sort_items(items, bh["sort_mode"], self.tracker)
-        self._collect_tray()
-
-    def _collect_tray(self) -> None:
-        """Программы в трее ищем, только когда они нужны: открыт список F6 или есть отмеченные."""
-        self.tray_items = []
-        if self.filter_mode != FILTER_TRAY and not self.tray_pinned.entries():
-            return
-        try:
-            tray = winapi.enumerate_tray_apps({it.pid for it in self.all_items},
-                                              {it.app_id for it in self.all_items})
-        except Exception:
-            log.exception("Ошибка поиска программ в трее")
-            tray = []
-        for it in tray:
-            it.extra["tray_pin"] = it.app_id in self.tray_pinned
-            it.extra["tray_menu"] = it.app_id in self.tray_menu
-        self.tray_items = sorted(tray, key=lambda i: (i.title or i.exe_name).lower())
 
     def reload(self, select_hwnd: int = 0) -> None:
         self._collect()
@@ -689,13 +537,8 @@ class Switcher(QWidget):
         elif self.filter_mode == FILTER_EXCLUDED:
             items = [it for it in self.all_items if self._is_excluded(it)]
             rest = [e for e in self.excluded.entries() if e.id.lower() not in running]
-        elif self.filter_mode == FILTER_TRAY:
-            return [it for it in self.tray_items if not self._is_excluded(it)]
         else:
-            # Отмеченные Ctrl+F6 программы трея — в конце общего списка
-            return ([it for it in self.all_items if not self._is_excluded(it)]
-                    + [it for it in self.tray_items
-                       if it.extra.get("tray_pin") and not self._is_excluded(it)])
+            return [it for it in self.all_items if not self._is_excluded(it)]
         # Не запущенные — внизу, в порядке добавления
         rest.sort(key=lambda e: e.added)
         return items + [self._pseudo_item(e, n) for n, e in enumerate(rest)]
@@ -708,8 +551,6 @@ class Switcher(QWidget):
             return t("empty.no_favorites", key=hk.get("favorite", ""))
         if self.filter_mode == FILTER_EXCLUDED:
             return t("empty.no_excluded", key=hk.get("exclude", ""))
-        if self.filter_mode == FILTER_TRAY:
-            return t("empty.no_tray")
         if self.all_items:
             return t("empty.all_excluded", key=hk.get("filter_excluded", ""))
         return t("empty.no_windows")
@@ -718,7 +559,7 @@ class Switcher(QWidget):
                       search_pos: bool = False) -> None:
         query = self.search.text()
         self._count_apps()
-        alive = {it.hwnd for it in self.all_items} | {it.hwnd for it in self.tray_items}
+        alive = {it.hwnd for it in self.all_items}
         self.marked &= alive
         self.grid.check_slot = bool(self.marked)
         base = self._base_items()
@@ -934,9 +775,6 @@ class Switcher(QWidget):
             "toggle_hints": self.toggle_hints,
             "filter_favorites": lambda: self.toggle_filter(FILTER_FAVORITES),
             "filter_excluded": lambda: self.toggle_filter(FILTER_EXCLUDED),
-            "filter_tray": lambda: self.toggle_filter(FILTER_TRAY),
-            "tray_pin": lambda: self.toggle_tray_mark(self.tray_pinned),
-            "tray_menu": lambda: self.toggle_tray_mark(self.tray_menu),
             "mark": self.toggle_mark_current,
             "close": self.action_close,
             "close_all": self.action_close_all,
@@ -1020,8 +858,6 @@ class Switcher(QWidget):
     def toggle_filter(self, mode: str) -> None:
         cur = self.grid.current_item()
         self.filter_mode = None if self.filter_mode == mode else mode
-        if mode == FILTER_TRAY:
-            self._collect_tray()
         self._refilter(keep_hwnd=cur.hwnd if cur and cur.hwnd > 0 else 0)
 
     # --- M5: отметки, закрытие, завершение процессов --------------------------

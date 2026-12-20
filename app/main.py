@@ -159,8 +159,7 @@ class AppController:
             self.settings_dialog.activateWindow()
             return
         self.hotkeys.unregister_all()
-        dlg = SettingsDialog(self.config, self.switcher.favorites, self.switcher.excluded, self.workspaces,
-                             tray_lists=(self.switcher.tray_pinned, self.switcher.tray_menu))
+        dlg = SettingsDialog(self.config, self.switcher.favorites, self.switcher.excluded, self.workspaces)
         dlg.profile_restore.connect(self.restore_profile)
         dlg.check_updates_requested.connect(lambda: self.updates.check(manual=True))
         self.settings_dialog = dlg
@@ -352,6 +351,28 @@ class AppController:
         self.app.quit()
 
 
+def _elevate_if_needed(config: Config, instance: SingleInstance, argv: list[str]) -> bool:
+    """Настройка «запускать от имени администратора»: перезапуск через UAC.
+    True — запущена копия с правами, эта копия завершается. При отказе в UAC работаем без прав."""
+    from . import winapi
+    if not winapi.IS_WINDOWS or not config.get("system.run_as_admin") or "--no-admin" in argv:
+        return False
+    if winapi.is_admin():
+        return False
+    if getattr(sys, "frozen", False):
+        exe, params = sys.executable, "--replace"
+    else:
+        exe, params = sys.executable, f'"{paths.BASE_DIR / "AydaAltTab.py"}" --replace'
+    extra = " ".join(a for a in argv[1:] if a in ("--settings", "--show", "--debug"))
+    instance.release()
+    if winapi.relaunch_as_admin(exe, f"{params} {extra}".strip(), str(paths.BASE_DIR)):
+        log.info("Запущена копия от имени администратора")
+        return True
+    log.info("Запуск от имени администратора отменён — работаем без прав")
+    instance.is_primary()
+    return False
+
+
 def run(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     config = Config()
@@ -381,6 +402,8 @@ def run(argv: list[str] | None = None) -> int:
         instance.send(cmd)
         return 0
     if "--exit" in argv:
+        return 0
+    if _elevate_if_needed(config, instance, argv):
         return 0
     instance.listen()
 

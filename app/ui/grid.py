@@ -411,13 +411,6 @@ class WindowGrid(QWidget):
         if not_running:
             text_badge(t("row.not_running"), th.text_dim, False)
             return right - 4
-        if it.extra.get("tray"):
-            text_badge(t("row.tray_badge"), th.badge, True)
-            if it.extra.get("tray_menu"):
-                text_badge("☰", th.badge, False)
-            if it.extra.get("tray_pin"):
-                text_badge("📌", th.badge, False)
-            return right - 4
         count = self.count_provider(it)
         if count > 1:
             text_badge(f"×{count}", th.badge, False)

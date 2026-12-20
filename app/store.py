@@ -28,7 +28,6 @@ class AppEntry:
     aumid: str = ""         # приложения Магазина Windows запускаются по нему
     args: str = ""          # аргументы запуска (пока пусто; редактор — в настройках, M6)
     cmdline: str = ""       # исходная командная строка (для справки)
-    tip: str = ""           # программы трея: текст подсказки значка (для поиска значка)
     added: float = field(default_factory=time.time)
 
     @property

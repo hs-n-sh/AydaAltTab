@@ -29,8 +29,6 @@ LOGS_DIR = BASE_DIR / "logs"
 SETTINGS_FILE = BASE_DIR / "setting.json"
 FAVORITES_FILE = DATA_DIR / "favorites.json"
 EXCLUDED_FILE = DATA_DIR / "excluded.json"
-TRAY_PINNED_FILE = DATA_DIR / "tray_pinned.json"   # программы трея в общем списке
-TRAY_MENU_FILE = DATA_DIR / "tray_menu.json"       # программы трея: Enter открывает меню значка
 WORKSPACES_FILE = DATA_DIR / "workspaces.json"
 ORDER_FILE = DATA_DIR / "order.json"
 

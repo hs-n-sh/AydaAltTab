@@ -117,7 +117,7 @@ def app_icon(exe_path: str, size: int) -> QImage | None:
 
 def window_icon(hwnd: int, exe_path: str, size: int) -> QImage | None:
     """Иконка окна. Для больших размеров сначала пробуем иконку exe (она чётче)."""
-    if size > 32:
+    if size > 32 and not _generic_host(exe_path):
         img = exe_icon(exe_path, size)
         if img is not None:
             return img
@@ -132,5 +132,15 @@ def window_icon(hwnd: int, exe_path: str, size: int) -> QImage | None:
                 if len(_by_handle) > 2000:
                     _by_handle.clear()
         if img is not None:
+            if img.width() < size and not _generic_host(exe_path):
+                # Значок окна мельче нужного — берём из exe нужного размера (иначе он растянется)
+                big = exe_icon(exe_path, size)
+                if big is not None and big.width() > img.width():
+                    return big
             return img
     return exe_icon(exe_path, size)
+
+
+def _generic_host(exe_path: str) -> bool:
+    """Exe-«оболочки», чей значок не совпадает со значком окна (приложения Магазина)."""
+    return (exe_path or "").lower().endswith(("applicationframehost.exe", "\\explorer.exe"))
